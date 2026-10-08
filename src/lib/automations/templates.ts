@@ -44,12 +44,8 @@ export const AUTOMATION_TEMPLATES: Record<TemplateSlug, AutomationTemplateDefini
       {
         step_type: 'send_message',
         step_config: {
-          text: "Hi! 👋 Thanks for reaching out. We'll get back to you shortly.",
+          text: "Hi {{contact.first_name}}! 👋 Thanks for reaching out. We'll get back to you shortly.",
         },
-      },
-      {
-        step_type: 'add_tag',
-        step_config: { tag_id: '' },
       },
     ],
   },

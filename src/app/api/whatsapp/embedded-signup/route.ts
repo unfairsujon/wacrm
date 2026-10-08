@@ -31,7 +31,7 @@ import { NextResponse } from "next/server";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from "@/lib/rate-limit";
 
-const GRAPH_VERSION = "v21.0";
+const GRAPH_VERSION = process.env.META_GRAPH_VERSION || "v23.0";
 
 function generatePin(): string {
   return String(Math.floor(100000 + Math.random() * 900000));

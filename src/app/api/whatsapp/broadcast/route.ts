@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api'
+import {
+  classifyMetaError,
+  friendlyMetaError,
+  resolveAntiBan,
+  shouldAbortBulk,
+} from '@/lib/whatsapp/anti-ban'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
@@ -164,8 +170,35 @@ export async function POST(request: Request) {
     let sentCount = 0
     let failedCount = 0
 
+    // Anti-ban: never message opted-out customers; stop the run if Meta
+    // starts signalling spam / throughput limits.
+    const guard = resolveAntiBan(config as Record<string, unknown>)
+    const optedOut = new Set<string>()
+    if (guard.enabled) {
+      const { data: optRows } = await supabase
+        .from('contacts')
+        .select('phone')
+        .eq('account_id', accountId)
+        .eq('opted_out', true)
+      for (const r of (optRows ?? []) as { phone: string }[]) {
+        optedOut.add(sanitizePhoneForMeta(r.phone))
+      }
+    }
+    let aborted = false
+
     for (const recipient of recipients) {
       const sanitized = sanitizePhoneForMeta(recipient.phone)
+
+      if (guard.enabled && optedOut.has(sanitized)) {
+        results.push({ phone: recipient.phone, status: 'failed', error: 'Skipped: contact opted out' })
+        failedCount++
+        continue
+      }
+      if (aborted) {
+        results.push({ phone: recipient.phone, status: 'failed', error: 'Not sent: stopped by anti-ban protection after a WhatsApp rate/spam signal. Retry later.' })
+        failedCount++
+        continue
+      }
 
       if (!isValidE164(sanitized)) {
         results.push({
@@ -222,10 +255,13 @@ export async function POST(request: Request) {
           `Failed to send broadcast to ${recipient.phone}:`,
           lastError
         )
+        if (guard.enabled && shouldAbortBulk(classifyMetaError(lastError || ''))) {
+          aborted = true
+        }
         results.push({
           phone: recipient.phone,
           status: 'failed',
-          error: lastError || 'Unknown error',
+          error: friendlyMetaError(lastError || 'Unknown error'),
         })
         failedCount++
       }

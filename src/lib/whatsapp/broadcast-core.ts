@@ -29,6 +29,14 @@ import {
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
 import type { MessageTemplate } from '@/types';
 import { findOrCreateContact } from '@/lib/api/v1/contacts';
+import {
+  classifyMetaError,
+  friendlyMetaError,
+  jitterDelayMs,
+  resolveAntiBan,
+  shouldAbortBulk,
+  sleep,
+} from '@/lib/whatsapp/anti-ban';
 
 /** Thrown by createBroadcast on a caller-visible failure; route maps it. */
 export class BroadcastError extends Error {
@@ -70,6 +78,9 @@ export interface BroadcastPlan {
   accessToken: string;
   templateRow: MessageTemplate | null;
   planned: PlannedRecipient[];
+  /** Account id + anti-ban settings row (optional for older callers). */
+  accountId?: string;
+  antiBanRow?: Record<string, unknown> | null;
   /** Phones rejected up front (invalid E.164) — counted as failed. */
   rejected: number;
 }
@@ -238,6 +249,8 @@ export async function createBroadcast(
     accessToken,
     templateRow,
     planned,
+    accountId,
+    antiBanRow: config as Record<string, unknown>,
     rejected,
   };
 }
@@ -259,7 +272,39 @@ export async function deliverBroadcast(
   db: SupabaseClient,
   plan: BroadcastPlan
 ): Promise<void> {
+  const guard = resolveAntiBan(plan.antiBanRow);
+
+  // Opted-out customers must never be messaged.
+  const optedOut = new Set<string>();
+  if (guard.enabled && plan.accountId && plan.planned.length > 0) {
+    const { data: rows } = await db
+      .from('contacts')
+      .select('phone')
+      .eq('account_id', plan.accountId)
+      .eq('opted_out', true);
+    for (const r of (rows ?? []) as { phone: string }[]) {
+      optedOut.add(sanitizePhoneForMeta(r.phone));
+    }
+  }
+
+  let sentThisRun = 0;
   for (const recipient of plan.planned) {
+    if (guard.enabled && optedOut.has(sanitizePhoneForMeta(recipient.phone))) {
+      await db
+        .from('broadcast_recipients')
+        .update({ status: 'failed', error_message: 'Skipped: contact opted out' })
+        .eq('id', recipient.recipientRowId);
+      continue;
+    }
+    // Daily tier cap — leave the rest 'pending' so Resume can finish
+    // tomorrow instead of tripping Meta's messaging limit.
+    if (guard.enabled && sentThisRun >= guard.dailyLimit) break;
+
+    // Human-like pacing between sends.
+    if (guard.enabled && sentThisRun > 0) {
+      await sleep(jitterDelayMs(guard.minDelayMs, guard.maxDelayMs));
+    }
+
     const variants = phoneVariants(recipient.phone);
     let sentMessageId: string | null = null;
     let lastError: string | null = null;
@@ -287,6 +332,7 @@ export async function deliverBroadcast(
     }
 
     if (sentMessageId) {
+      sentThisRun++;
       await db
         .from('broadcast_recipients')
         .update({
@@ -297,11 +343,18 @@ export async function deliverBroadcast(
         })
         .eq('id', recipient.recipientRowId);
     } else {
+      const kind = classifyMetaError(lastError || '');
+      if (guard.enabled && shouldAbortBulk(kind)) {
+        // Circuit breaker: Meta is signalling spam/throughput limits.
+        // Keep this recipient pending and stop — hammering on risks a ban.
+        console.warn('[broadcast] anti-ban circuit breaker tripped:', kind);
+        break;
+      }
       await db
         .from('broadcast_recipients')
         .update({
           status: 'failed',
-          error_message: lastError || 'Unknown error',
+          error_message: friendlyMetaError(lastError || 'Unknown error'),
         })
         .eq('id', recipient.recipientRowId);
     }

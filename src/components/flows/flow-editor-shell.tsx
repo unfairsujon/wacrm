@@ -74,7 +74,9 @@ export function FlowEditorShell({ initialFlow, initialNodes }: Props) {
     } catch {
       // Private browsing / disabled storage — fall through to default.
     }
-    return "canvas";
+    // Simple step list is the default: easier to read and edit than a
+    // node graph. The canvas stays one click away for branching flows.
+    return "list";
   });
 
   // Live mobile detection. We don't render canvas under the
@@ -122,7 +124,12 @@ export function FlowEditorShell({ initialFlow, initialNodes }: Props) {
                 label={t("listView")}
               />
             </div>
-            <div className="ml-auto hidden flex-wrap items-center gap-x-3.5 gap-y-1.5 lg:flex">
+            <div
+              className={cn(
+                "ml-auto hidden flex-wrap items-center gap-x-3.5 gap-y-1.5",
+                effectiveView === "canvas" && "lg:flex",
+              )}
+            >
               {LEGEND_TYPES.map((t_type) => (
                 <span
                   key={t_type}

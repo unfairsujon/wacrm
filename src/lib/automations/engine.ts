@@ -176,6 +176,24 @@ export async function resumePendingExecution(pending: {
 async function executeAutomation(automation: Automation, input: DispatchInput) {
   const db = supabaseAdmin()
 
+  // Welcome-style triggers must fire once per contact. Webhook retries /
+  // concurrent deliveries could otherwise greet the same customer twice.
+  if (
+    input.contactId &&
+    (input.triggerType === 'first_inbound_message' ||
+      input.triggerType === 'new_contact_created')
+  ) {
+    const { data: prior } = await db
+      .from('automation_logs')
+      .select('id')
+      .eq('automation_id', automation.id)
+      .eq('contact_id', input.contactId)
+      .eq('trigger_event', input.triggerType)
+      .neq('status', 'failed')
+      .limit(1)
+    if (prior && prior.length > 0) return
+  }
+
   const { data: log, error: logErr } = await db
     .from('automation_logs')
     .insert({
@@ -362,8 +380,22 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
     case 'send_message': {
       const cfg = step.step_config as SendMessageStepConfig
       if (!args.contactId) throw new Error('send_message needs a contact')
-      const text = interpolate(cfg.text, args)
+      const contactVars = cfg.text.includes('{{')
+        ? await loadContactVars(args.contactId)
+        : undefined
+      // Tidy "Hi ,"-style gaps left by an empty name.
+      const text = interpolate(cfg.text, args, contactVars)
+        .replace(/[ \t]+([,.!?])/g, '$1')
+        .replace(/[ \t]{2,}/g, ' ')
       if (!text.trim()) throw new Error('send_message has empty text')
+      // Welcome-style triggers: a short, human-like pause before the
+      // first reply (anti-ban friendliness + feels less robotic).
+      if (
+        args.triggerEvent === 'first_inbound_message' ||
+        args.triggerEvent === 'new_contact_created'
+      ) {
+        await new Promise((r) => setTimeout(r, 800 + Math.floor(Math.random() * 1200)))
+      }
       const conversationId = await resolveConversationId(args)
       const { whatsapp_message_id } = await engineSendText({
         accountId: args.automation.account_id,
@@ -790,9 +822,36 @@ function waitMs(cfg: WaitStepConfig): number {
   return Math.max(1_000, cfg.amount * unitMs)
 }
 
-function interpolate(s: string, args: ExecuteArgs): string {
+interface ContactVars {
+  name: string
+  first_name: string
+  phone: string
+}
+
+/** Load the fields usable as {{contact.name}} / {{contact.first_name}} /
+ *  {{contact.phone}}. Falls back to empty strings (never throws). */
+async function loadContactVars(contactId: string | null): Promise<ContactVars> {
+  const empty = { name: '', first_name: '', phone: '' }
+  if (!contactId) return empty
+  const { data } = await supabaseAdmin()
+    .from('contacts')
+    .select('name, phone')
+    .eq('id', contactId)
+    .maybeSingle()
+  const phone = String(data?.phone ?? '')
+  let name = String(data?.name ?? '').trim()
+  // A contact auto-created without a profile name is named after its
+  // number — don't greet someone as "Hi 8801712345678!".
+  if (name.replace(/\D/g, '') === phone.replace(/\D/g, '')) name = ''
+  return { name, first_name: name.split(/\s+/)[0] ?? '', phone }
+}
+
+function interpolate(s: string, args: ExecuteArgs, contact?: ContactVars): string {
   return s.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => {
     const [ns, prop] = String(key).split('.')
+    if (ns === 'contact' && prop && contact) {
+      return String((contact as unknown as Record<string, string>)[prop] ?? '')
+    }
     if (ns === 'message' && prop === 'text') return String(args.context.message_text ?? '')
     if (ns === 'vars' && prop) return String(args.context.vars?.[prop] ?? '')
     return ''

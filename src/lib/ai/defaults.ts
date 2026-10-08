@@ -13,6 +13,81 @@ import type { AiProvider } from './types'
 export const AI_PROVIDER_DEFAULT_MODEL: Record<AiProvider, string> = {
   openai: 'gpt-5.4-mini',
   anthropic: 'claude-haiku-4-5-20251001',
+  gemini: 'gemini-2.5-flash',
+  groq: 'llama-3.3-70b-versatile',
+  mistral: 'mistral-small-latest',
+  deepseek: 'deepseek-chat',
+  xai: 'grok-4',
+  openrouter: 'openai/gpt-4o-mini',
+  together: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+  custom: '',
+}
+
+export type AiProviderKind = 'openai-compatible' | 'anthropic' | 'gemini'
+
+export interface AiProviderMeta {
+  id: AiProvider
+  label: string
+  kind: AiProviderKind
+  /** Chat-completions base URL (OpenAI-compatible providers only). */
+  baseUrl?: string
+  /** Placeholder shown in the API-key input. */
+  keyHint: string
+  /** Where the user can create a key. */
+  keyUrl?: string
+}
+
+/** Single source of truth for supported providers (server + UI). */
+export const AI_PROVIDERS: AiProviderMeta[] = [
+  { id: 'openai', label: 'OpenAI', kind: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', keyHint: 'sk-...', keyUrl: 'https://platform.openai.com/api-keys' },
+  { id: 'anthropic', label: 'Anthropic (Claude)', kind: 'anthropic', keyHint: 'sk-ant-...', keyUrl: 'https://console.anthropic.com/settings/keys' },
+  { id: 'gemini', label: 'Google Gemini', kind: 'gemini', keyHint: 'AIza...', keyUrl: 'https://aistudio.google.com/apikey' },
+  { id: 'groq', label: 'Groq', kind: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1', keyHint: 'gsk_...', keyUrl: 'https://console.groq.com/keys' },
+  { id: 'mistral', label: 'Mistral', kind: 'openai-compatible', baseUrl: 'https://api.mistral.ai/v1', keyHint: 'API key', keyUrl: 'https://console.mistral.ai/api-keys' },
+  { id: 'deepseek', label: 'DeepSeek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', keyHint: 'sk-...', keyUrl: 'https://platform.deepseek.com/api_keys' },
+  { id: 'xai', label: 'xAI (Grok)', kind: 'openai-compatible', baseUrl: 'https://api.x.ai/v1', keyHint: 'xai-...', keyUrl: 'https://console.x.ai' },
+  { id: 'openrouter', label: 'OpenRouter', kind: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', keyHint: 'sk-or-...', keyUrl: 'https://openrouter.ai/keys' },
+  { id: 'together', label: 'Together AI', kind: 'openai-compatible', baseUrl: 'https://api.together.xyz/v1', keyHint: 'API key', keyUrl: 'https://api.together.ai/settings/api-keys' },
+  { id: 'custom', label: 'Custom (OpenAI-compatible URL)', kind: 'openai-compatible', keyHint: 'API key' },
+]
+
+export function getProviderMeta(id: string): AiProviderMeta | undefined {
+  return AI_PROVIDERS.find((p) => p.id === id)
+}
+
+export function isAiProvider(v: unknown): v is AiProvider {
+  return typeof v === 'string' && AI_PROVIDERS.some((p) => p.id === v)
+}
+
+/**
+ * Validate a user-supplied custom base URL. Must be https (or http for
+ * localhost during dev) and must not point at private/metadata hosts —
+ * this is a server-side fetch, so we guard against SSRF.
+ */
+export function sanitizeCustomBaseUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  let u: URL
+  try {
+    u = new URL(raw.trim())
+  } catch {
+    return null
+  }
+  const host = u.hostname.toLowerCase()
+  const isLocal = host === 'localhost' || host === '127.0.0.1'
+  if (u.protocol !== 'https:' && !(isLocal && process.env.NODE_ENV !== 'production')) return null
+  if (
+    !isLocal &&
+    (/^(10|127|0)\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      host.endsWith('.internal') ||
+      host.endsWith('.local') ||
+      host === '[::1]')
+  ) {
+    return null
+  }
+  return u.toString().replace(/\/+$/, '')
 }
 
 /**

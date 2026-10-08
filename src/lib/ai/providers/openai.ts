@@ -8,7 +8,7 @@ import {
   type ProviderArgs,
 } from './shared'
 
-const OPENAI_URL = 'https://api.openai.com/v1/chat/completions'
+const DEFAULT_BASE = 'https://api.openai.com/v1'
 
 interface OpenAiResponse {
   choices?: { message?: { content?: string } }[]
@@ -26,10 +26,15 @@ interface OpenAiResponse {
  */
 export async function generateOpenAi(args: ProviderArgs): Promise<ProviderResult> {
   const { apiKey, model, systemPrompt, messages, timeoutMs } = args
+  const label = args.providerLabel ?? 'OpenAI'
+  const url = `${(args.baseUrl ?? DEFAULT_BASE).replace(/\/+$/, '')}/chat/completions`
+  // Native OpenAI wants max_completion_tokens; most compatible gateways
+  // (Groq, Mistral, DeepSeek, custom…) still expect max_tokens.
+  const isNativeOpenAi = (args.baseUrl ?? DEFAULT_BASE) === DEFAULT_BASE
 
   let res: Response
   try {
-    res = await fetch(OPENAI_URL, {
+    res = await fetch(url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -41,7 +46,9 @@ export async function generateOpenAi(args: ProviderArgs): Promise<ProviderResult
           { role: 'system', content: systemPrompt },
           ...mergeConsecutive(messages),
         ],
-        max_completion_tokens: MAX_OUTPUT_TOKENS,
+        ...(isNativeOpenAi
+          ? { max_completion_tokens: MAX_OUTPUT_TOKENS }
+          : { max_tokens: MAX_OUTPUT_TOKENS }),
       }),
       signal: AbortSignal.timeout(timeoutMs),
     })
@@ -50,13 +57,13 @@ export async function generateOpenAi(args: ProviderArgs): Promise<ProviderResult
   }
 
   if (!res.ok) {
-    throw await providerHttpError('OpenAI', res)
+    throw await providerHttpError(label, res)
   }
 
   const data = (await res.json().catch(() => null)) as OpenAiResponse | null
   const text = data?.choices?.[0]?.message?.content
   if (!text || typeof text !== 'string' || !text.trim()) {
-    throw new AiError('OpenAI returned an empty response.', {
+    throw new AiError(`${label} returned an empty response.`, {
       code: 'empty_response',
     })
   }

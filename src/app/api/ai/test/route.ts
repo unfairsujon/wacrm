@@ -4,6 +4,7 @@ import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit
 import { decrypt } from '@/lib/whatsapp/encryption'
 import { validateAiCredentials } from '@/lib/ai/validate'
 import { AiError, type AiProvider } from '@/lib/ai/types'
+import { isAiProvider, sanitizeCustomBaseUrl } from '@/lib/ai/defaults'
 
 /**
  * POST /api/ai/test  (admin+)
@@ -27,9 +28,13 @@ export async function POST(request: Request) {
     }
 
     const provider = body.provider as AiProvider
-    if (provider !== 'openai' && provider !== 'anthropic') {
+    if (!isAiProvider(provider)) {
+      return NextResponse.json({ error: 'Unsupported provider' }, { status: 400 })
+    }
+    const baseUrl = provider === 'custom' ? sanitizeCustomBaseUrl(body.base_url) : null
+    if (provider === 'custom' && !baseUrl) {
       return NextResponse.json(
-        { error: 'provider must be "openai" or "anthropic"' },
+        { error: 'Enter a valid https base URL (e.g. https://host/v1).' },
         { status: 400 },
       )
     }
@@ -67,6 +72,7 @@ export async function POST(request: Request) {
         provider,
         model,
         apiKey: apiKeyPlain,
+        baseUrl,
         systemPrompt: null,
         isActive: true,
         autoReplyEnabled: false,

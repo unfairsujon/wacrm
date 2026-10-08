@@ -4,6 +4,7 @@ import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { mirrorInboundMedia } from '@/lib/whatsapp/mirror-inbound-media'
 import { normalizePhone } from '@/lib/whatsapp/phone-utils'
+import { isOptInMessage, isOptOutMessage } from '@/lib/whatsapp/anti-ban'
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
 import { reopenClosedConversation } from '@/lib/conversations/reopen'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
@@ -299,8 +300,11 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
 
       for (let i = 0; i < value.messages.length; i++) {
         const message = value.messages[i]
-        const contact = value.contacts[i] || value.contacts[0]
+        // Meta can omit `contacts` (or `profile`) entirely — never let a
+        // missing profile throw and silently drop the customer's message.
+        const contact = value.contacts?.[i] || value.contacts?.[0]
 
+        try {
         await processMessage(
           message,
           contact,
@@ -317,6 +321,10 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
           // and losing attachments is the failure mode worth avoiding.
           config.mirror_inbound_media !== false
         )
+        } catch (err) {
+          // One bad message must not abort the rest of the batch.
+          console.error('[webhook] processMessage failed for', message?.id, err)
+        }
       }
     }
   }
@@ -574,7 +582,7 @@ async function handleReaction(
 
 async function processMessage(
   message: WhatsAppMessage,
-  contact: { profile: { name: string }; wa_id: string },
+  contact: { profile?: { name?: string }; wa_id?: string } | undefined,
   // Tenancy. Resolved from the matched whatsapp_config row; every
   // contact / conversation / message row created downstream is
   // stamped with this so any member of the account can see it.
@@ -588,8 +596,13 @@ async function processMessage(
   // See parseMessageContent for what it turns off.
   mirrorMedia: boolean
 ) {
-  const senderPhone = normalizePhone(message.from)
-  const contactName = contact.profile.name
+  // `from` is the sender's number; fall back to the contact's wa_id.
+  const senderPhone = normalizePhone(message.from || contact?.wa_id || '')
+  if (!senderPhone) {
+    console.error('[webhook] inbound message without a phone number:', message.id)
+    return
+  }
+  const contactName = contact?.profile?.name?.trim() || ''
 
   // Find or create contact
   const contactOutcome = await findOrCreateContact(
@@ -600,6 +613,24 @@ async function processMessage(
   )
   if (!contactOutcome) return
   const contactRecord = contactOutcome.contact
+
+  // Opt-out / opt-in keywords (STOP, START, বন্ধ …). Honouring these keeps
+  // the number's quality rating healthy — blocks/reports are what get
+  // numbers restricted.
+  if (message.type === 'text') {
+    const body = message.text?.body
+    const wantsOut = isOptOutMessage(body)
+    const wantsIn = isOptInMessage(body)
+    if ((wantsOut && !contactRecord.opted_out) || (wantsIn && contactRecord.opted_out)) {
+      await supabaseAdmin()
+        .from('contacts')
+        .update({
+          opted_out: wantsOut,
+          opted_out_at: wantsOut ? new Date().toISOString() : null,
+        })
+        .eq('id', contactRecord.id)
+    }
+  }
 
   // Find or create conversation
   const convResult = await findOrCreateConversation(
@@ -1131,8 +1162,11 @@ async function findOrCreateContact(
   )
 
   if (existingContact) {
-    // Update name if it changed
-    if (name && name !== existingContact.name) {
+    // Only adopt the WhatsApp profile name when we don't already have a
+    // real one — don't overwrite a name an agent typed in manually.
+    const currentName = (existingContact.name ?? '').trim()
+    const hasRealName = currentName !== '' && normalizePhone(currentName) !== phone
+    if (name && !hasRealName && name !== existingContact.name) {
       await supabaseAdmin()
         .from('contacts')
         .update({ name, updated_at: new Date().toISOString() })

@@ -6,7 +6,17 @@
 // whether the account is on OpenAI or Anthropic.
 // ============================================================
 
-export type AiProvider = 'openai' | 'anthropic'
+export type AiProvider =
+  | 'openai'
+  | 'anthropic'
+  | 'gemini'
+  | 'groq'
+  | 'mistral'
+  | 'deepseek'
+  | 'xai'
+  | 'openrouter'
+  | 'together'
+  | 'custom'
 
 /**
  * Account AI setup, decrypted and ready to use. Produced by
@@ -17,6 +27,8 @@ export interface AiConfig {
   provider: AiProvider
   model: string
   apiKey: string
+  /** Only used by the `custom` provider (any OpenAI-compatible endpoint). */
+  baseUrl?: string | null
   systemPrompt: string | null
   isActive: boolean
   autoReplyEnabled: boolean

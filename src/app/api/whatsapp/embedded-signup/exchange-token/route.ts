@@ -18,6 +18,7 @@
 // route's logic rather than duplicating it here.
 // ============================================================
 
+import { randomInt } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
@@ -50,7 +51,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const url = new URL("https://graph.facebook.com/v21.0/oauth/access_token");
+    const graphVersion = process.env.META_GRAPH_VERSION || "v23.0";
+    const url = new URL(`https://graph.facebook.com/${graphVersion}/oauth/access_token`);
     url.searchParams.set("client_id", appId);
     url.searchParams.set("client_secret", appSecret);
     url.searchParams.set("code", code);
@@ -73,7 +75,15 @@ export async function POST(request: Request) {
       );
     }
 
-    return NextResponse.json({ accessToken: metaBody.access_token as string });
+    // Embedded Signup never hands back a 2-step-verification PIN, but
+    // Meta's /register call needs one. Without it /api/whatsapp/config
+    // skips registration and Meta silently drops every inbound event
+    // (no customer numbers / no replies). Generate a CSPRNG PIN here so
+    // the one-click flow always registers the number.
+    return NextResponse.json({
+      accessToken: metaBody.access_token as string,
+      generatedPin: String(randomInt(100000, 1000000)),
+    });
   } catch (err) {
     return toErrorResponse(err);
   }

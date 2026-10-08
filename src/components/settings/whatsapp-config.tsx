@@ -128,7 +128,12 @@ export function WhatsAppConfig() {
 
     function handleMessage(event: MessageEvent) {
       // Meta posts from https://www.facebook.com — ignore everything else.
-      if (event.origin !== 'https://www.facebook.com') return;
+      if (
+        event.origin !== 'https://www.facebook.com' &&
+        event.origin !== 'https://web.facebook.com'
+      ) {
+        return;
+      }
       try {
         const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
         if (data?.type !== 'WA_EMBEDDED_SIGNUP') return;
@@ -160,7 +165,7 @@ export function WhatsAppConfig() {
         appId: metaAppId,
         autoLogAppEvents: true,
         xfbml: false,
-        version: 'v21.0',
+        version: 'v23.0',
       });
       setFbSdkReady(true);
     };
@@ -214,6 +219,16 @@ export function WhatsAppConfig() {
           return;
         }
 
+        // Meta's WA_EMBEDDED_SIGNUP postMessage can land AFTER the
+        // FB.login callback — wait for it instead of failing instantly.
+        const deadline = Date.now() + 15000;
+        while (
+          (!embeddedSignupDataRef.current.phoneNumberId ||
+            !embeddedSignupDataRef.current.wabaId) &&
+          Date.now() < deadline
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
         const { phoneNumberId: psid, wabaId: pwid } = embeddedSignupDataRef.current;
         if (!psid || !pwid) {
           toast.error(
@@ -227,9 +242,14 @@ export function WhatsAppConfig() {
         setAccessToken(body.accessToken);
         setTokenEdited(true);
         toast.success('Connected via Facebook — saving configuration…');
-        // handleSave reads state via closure; scheduling on the next
-        // tick lets the setState calls above land first.
-        setTimeout(() => handleSave(), 0);
+        // Pass values explicitly: handleSave() would read the stale
+        // closure (empty state) captured when this click handler ran.
+        await handleSave({
+          phoneNumberId: psid,
+          wabaId: pwid,
+          accessToken: body.accessToken,
+          pin: body.generatedPin,
+        });
       } catch (err) {
         console.error('Embedded signup token exchange failed:', err);
         toast.error('Failed to complete signup with Meta.');
@@ -400,12 +420,22 @@ export function WhatsAppConfig() {
     }
   }
 
-  async function handleSave() {
-    if (!phoneNumberId.trim()) {
+  async function handleSave(override?: {
+    phoneNumberId: string;
+    wabaId: string;
+    accessToken: string;
+    pin?: string;
+  }) {
+    const effPhoneNumberId = override?.phoneNumberId ?? phoneNumberId;
+    const effWabaId = override?.wabaId ?? wabaId;
+    const effAccessToken = override?.accessToken ?? accessToken;
+    const effPin = override?.pin ?? pin;
+    const effTokenEdited = override ? true : tokenEdited;
+    if (!effPhoneNumberId.trim()) {
       toast.error('Phone Number ID is required');
       return;
     }
-    if (!config && (!accessToken.trim() || !tokenEdited)) {
+    if (!config && (!effAccessToken.trim() || !effTokenEdited)) {
       toast.error('Access Token is required for initial setup');
       return;
     }
@@ -418,17 +448,17 @@ export function WhatsAppConfig() {
       // and writing direct to Supabase stores the token in plaintext,
       // which then fails decryption on every subsequent health check.
       const payload: Record<string, unknown> = {
-        phone_number_id: phoneNumberId.trim(),
-        waba_id: wabaId.trim() || null,
+        phone_number_id: effPhoneNumberId.trim(),
+        waba_id: effWabaId.trim() || null,
         verify_token: verifyToken.trim() || null,
         // Optional — only sent when the user filled it in. The server
         // requires it on first save or when changing numbers; for a
         // simple token rotation, leaving it blank skips re-register.
-        pin: pin.trim() || null,
+        pin: effPin.trim() || null,
       };
 
-      if (tokenEdited && accessToken !== MASKED_TOKEN && accessToken.trim()) {
-        payload.access_token = accessToken.trim();
+      if (effTokenEdited && effAccessToken !== MASKED_TOKEN && effAccessToken.trim()) {
+        payload.access_token = effAccessToken.trim();
       } else if (config) {
         // Existing config — reuse stored encrypted token by decrypting on the
         // server. But our POST handler requires an access_token to verify
@@ -972,7 +1002,7 @@ export function WhatsAppConfig() {
         {/* Action Buttons */}
         <div className="flex flex-wrap gap-3">
           <Button
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             disabled={saving}
             className="bg-primary hover:bg-primary/90 text-primary-foreground"
           >

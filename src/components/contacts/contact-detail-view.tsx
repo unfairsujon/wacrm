@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { useAuth } from '@/hooks/use-auth';
+import { ContactPurchases } from '@/components/contacts/contact-purchases';
 import { formatCurrency } from '@/lib/currency';
 import { toast } from 'sonner';
 import type { Contact, Tag, ContactTag, ContactNote, CustomField, ContactCustomValue, Deal, MessageTemplate } from '@/types';
@@ -572,6 +573,12 @@ export function ContactDetailView({
                         );
                       })}
                     </div>
+                  )}
+                  {contactId && (
+                    <ContactPurchases
+                      contactId={contactId}
+                      onTagged={() => void fetchTags()}
+                    />
                   )}
                 </div>
               </TabsContent>

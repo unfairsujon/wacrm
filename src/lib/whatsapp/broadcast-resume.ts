@@ -246,6 +246,8 @@ export async function planBroadcastResume(
         ? row.template_params.filter((p): p is string => typeof p === 'string')
         : [],
     })),
+    accountId,
+    antiBanRow: config as Record<string, unknown>,
     rejected: 0,
   };
 

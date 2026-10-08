@@ -19,6 +19,11 @@
 // without duplicating ~250 lines of Meta plumbing.
 // ============================================================
 
+import {
+  allowSend,
+  friendlyMetaError,
+  resolveAntiBan,
+} from '@/lib/whatsapp/anti-ban';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
@@ -268,6 +273,25 @@ export async function sendMessageToConversation(
 
   const accessToken = decrypt(config.access_token);
 
+  // Anti-ban guards (per-number throttle + opt-out respect).
+  const guard = resolveAntiBan(config);
+  if (guard.enabled) {
+    if (contact.opted_out && messageType === 'template') {
+      throw new SendMessageError(
+        'contact_opted_out',
+        'This contact opted out of messages (they replied STOP). Template/marketing sends are blocked.',
+        409
+      );
+    }
+    if (!allowSend(`send:${config.phone_number_id}`, guard.perMinuteLimit)) {
+      throw new SendMessageError(
+        'rate_limited',
+        'Sending too fast — the anti-ban limiter paused this message. Wait a few seconds and retry.',
+        429
+      );
+    }
+  }
+
   // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent.
   if (isLegacyFormat(config.access_token)) {
     void db
@@ -434,7 +458,7 @@ export async function sendMessageToConversation(
     const message =
       err instanceof Error ? err.message : 'Unknown Meta API error';
     console.error('[send-message] Meta send failed for all variants:', message);
-    throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
+    throw new SendMessageError('meta_error', friendlyMetaError(message), 502);
   }
 
   if (workingPhone !== sanitizedPhone) {

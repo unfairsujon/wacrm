@@ -6,6 +6,10 @@ import { AiError, type AiUsage, type ChatMessage } from '../types'
 
 export interface ProviderArgs {
   apiKey: string
+  /** Display name used in error messages. */
+  providerLabel?: string
+  /** Chat-completions base URL for OpenAI-compatible providers. */
+  baseUrl?: string
   model: string
   systemPrompt: string
   messages: ChatMessage[]

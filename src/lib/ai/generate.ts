@@ -5,7 +5,13 @@ import {
   type ChatMessage,
   type GenerateResult,
 } from './types'
-import { HANDOFF_SENTINEL, aiRequestTimeoutMs } from './defaults'
+import {
+  HANDOFF_SENTINEL,
+  aiRequestTimeoutMs,
+  getProviderMeta,
+  sanitizeCustomBaseUrl,
+} from './defaults'
+import { generateGemini } from './providers/gemini'
 import { generateOpenAi } from './providers/openai'
 import { generateAnthropic } from './providers/anthropic'
 
@@ -25,8 +31,16 @@ export interface GenerateArgs {
 export async function generateReply(args: GenerateArgs): Promise<GenerateResult> {
   const { config, systemPrompt, messages } = args
   const timeoutMs = aiRequestTimeoutMs()
+  const meta = getProviderMeta(config.provider)
+  if (!meta) {
+    throw new AiError(`Unsupported AI provider: ${config.provider}`, {
+      code: 'unsupported_provider',
+      status: 400,
+    })
+  }
   const providerArgs = {
     apiKey: config.apiKey,
+    providerLabel: meta.label,
     model: config.model,
     systemPrompt,
     messages,
@@ -34,18 +48,27 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
   }
 
   let result: { text: string; usage: AiUsage | null }
-  switch (config.provider) {
-    case 'openai':
-      result = await generateOpenAi(providerArgs)
-      break
+  switch (meta.kind) {
     case 'anthropic':
       result = await generateAnthropic(providerArgs)
       break
-    default:
-      throw new AiError(`Unsupported AI provider: ${config.provider}`, {
-        code: 'unsupported_provider',
-        status: 400,
-      })
+    case 'gemini':
+      result = await generateGemini(providerArgs)
+      break
+    case 'openai-compatible': {
+      const baseUrl =
+        config.provider === 'custom'
+          ? sanitizeCustomBaseUrl(config.baseUrl)
+          : meta.baseUrl
+      if (!baseUrl) {
+        throw new AiError('A valid https base URL is required for a custom provider.', {
+          code: 'invalid_base_url',
+          status: 400,
+        })
+      }
+      result = await generateOpenAi({ ...providerArgs, baseUrl })
+      break
+    }
   }
 
   return parseGeneration(result.text, result.usage)
