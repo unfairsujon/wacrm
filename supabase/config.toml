@@ -22,3 +22,14 @@ shadow_port = 54320
 # one failure mode this whole check exists to prevent. 17 is the CLI's
 # current default, not a reading of the live project.
 major_version = 17
+
+[auth]
+enabled = true
+site_url = "https://unfairchart-crm-app.unfairsujon.workers.dev"
+additional_redirect_urls = [
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "https://unfairchart-crm-app.unfairsujon.workers.dev",
+  "https://unfairchart-crm-app.unfairsujon.workers.dev/auth/callback",
+  "https://unfairchart-crm-app.unfairsujon.workers.dev/reset-password",
+]
