@@ -131,6 +131,14 @@ export async function GET(request: Request) {
     // GCM if it was still in the legacy CBC format.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let matchedConfig: any = null
+    const appVerifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN?.trim()
+    if (appVerifyToken && appVerifyToken === verifyToken) {
+      return new Response(challenge, {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      })
+    }
+
     for (const config of configs) {
       if (!config.verify_token) continue
       try {
