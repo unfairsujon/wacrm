@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Activity,
+  ArrowLeft,
   Ban,
   Building2,
   CreditCard,
   Eye,
   FileClock,
+  LayoutDashboard,
   Pause,
   Shield,
   Trash2,
@@ -72,6 +75,7 @@ interface AuditRow {
 }
 
 export default function AdminDashboardPage() {
+  const router = useRouter();
   const [error, setError] = useState("");
   const [overview, setOverview] = useState<Record<string, number> | null>(null);
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
@@ -242,7 +246,17 @@ export default function AdminDashboardPage() {
           <h1 className="text-2xl font-bold text-foreground">Super Admin</h1>
           <p className="text-sm text-muted-foreground">Platform, customer, payment and staff operations</p>
         </div>
-        <Badge variant="outline"><Shield className="mr-1 size-3" />Owner-controlled</Badge>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={() => router.push("/")}>
+            <ArrowLeft className="mr-1 size-4" />
+            Public site
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => router.push("/dashboard")}>
+            <LayoutDashboard className="mr-1 size-4" />
+            CRM Dashboard
+          </Button>
+          <Badge variant="outline"><Shield className="mr-1 size-3" />Owner-controlled</Badge>
+        </div>
       </div>
 
       {error && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">{error}</div>}
