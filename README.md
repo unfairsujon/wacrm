@@ -116,6 +116,36 @@ Set `PLATFORM_OWNER_EMAIL` to the Supabase login email authorized for
 platform administration. Public Supabase settings (`NEXT_PUBLIC_*`) must
 also be available to the production build.
 
+### Meta / WhatsApp Embedded Signup
+
+The WhatsApp Embedded Signup flow requires a Meta Developer app with
+WhatsApp Product enabled. Configure these values in Cloudflare and the
+Supabase/Meta dashboards:
+
+- Public app URL: `https://unfairchart-crm-app.unfairsujon.workers.dev`
+- OAuth redirect / valid callback:
+  `https://unfairchart-crm-app.unfairsujon.workers.dev/auth/callback`
+- WhatsApp webhook:
+  `https://unfairchart-crm-app.unfairsujon.workers.dev/api/whatsapp/webhook`
+- Meta app ID: `META_APP_ID` and `NEXT_PUBLIC_META_APP_ID`
+- Embedded Signup configuration ID:
+  `NEXT_PUBLIC_META_EMBEDDED_SIGNUP_CONFIG_ID`
+- App secret: `META_APP_SECRET` (Cloudflare secret only)
+- Graph API version: `META_GRAPH_VERSION=v23.0`
+
+In Meta App Dashboard:
+
+1. Add WhatsApp as a product.
+2. Add the public Worker domain as a valid JavaScript SDK domain.
+3. Add the callback URL as an allowed OAuth redirect URI.
+4. Add Embedded Signup and copy its configuration ID.
+5. Subscribe the app to inbound WhatsApp `messages` and `templates`
+   webhook fields.
+6. Set the webhook callback URL above and use the app's configured
+   webhook verification token.
+7. Complete App Review/business verification for production WhatsApp
+   sending; test numbers and Development Mode will behave differently.
+
 ## 🚀 Deploy on Hostinger (recommended)
 
 <p align="center">
