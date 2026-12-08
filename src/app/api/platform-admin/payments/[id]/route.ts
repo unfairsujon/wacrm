@@ -17,9 +17,10 @@
 import { NextResponse } from "next/server";
 
 import {
-  requirePlatformOwner,
-  NotPlatformOwnerError,
-} from "@/lib/auth/platform-owner";
+  NotPlatformAdminError,
+  requirePlatformRole,
+  writePlatformAudit,
+} from "@/lib/auth/platform-admin";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 import { getPlan, isBillingPlanId } from "@/lib/billing/plans";
 
@@ -30,7 +31,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const owner = await requirePlatformOwner();
+    const actor = await requirePlatformRole("finance");
     const { id } = await params;
 
     const body = (await request.json().catch(() => null)) as
@@ -79,7 +80,7 @@ export async function POST(
         status: newStatus,
         admin_note: note,
         reviewed_at: new Date().toISOString(),
-        reviewed_by_user_id: owner.userId,
+        reviewed_by_user_id: actor.userId,
       })
       .eq("id", id)
       .eq("status", "pending"); // guard against a double-click race
@@ -138,15 +139,30 @@ export async function POST(
         );
       }
 
+      await writePlatformAudit({
+        actor,
+        action: "payment_approved",
+        targetType: "payment_submission",
+        targetId: id,
+        metadata: { accountId: submission.account_id, note },
+      });
+
       return NextResponse.json({
         status: "approved",
         subscriptionActiveUntil: newActiveUntil.toISOString(),
       });
     }
 
+    await writePlatformAudit({
+      actor,
+      action: "payment_rejected",
+      targetType: "payment_submission",
+      targetId: id,
+      metadata: { accountId: submission.account_id, note },
+    });
     return NextResponse.json({ status: "rejected" });
   } catch (err) {
-    if (err instanceof NotPlatformOwnerError) {
+    if (err instanceof NotPlatformAdminError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     console.error("[POST /api/platform-admin/payments/[id]] unexpected error:", err);

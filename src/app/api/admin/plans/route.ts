@@ -6,13 +6,14 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 import {
-  NotPlatformOwnerError,
-  requirePlatformOwner,
-} from "@/lib/auth/platform-owner";
+  NotPlatformAdminError,
+  requirePlatformRole,
+  writePlatformAudit,
+} from "@/lib/auth/platform-admin";
 
 export async function GET() {
   try {
-    await requirePlatformOwner();
+    await requirePlatformRole("viewer");
 
     const admin = supabaseAdmin();
     const { data, error } = await admin
@@ -26,7 +27,7 @@ export async function GET() {
 
     return NextResponse.json({ plans: data ?? [] });
   } catch (err) {
-    if (err instanceof NotPlatformOwnerError) {
+    if (err instanceof NotPlatformAdminError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     console.error("[GET /api/admin/plans] unexpected error:", err);
@@ -36,7 +37,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    await requirePlatformOwner();
+    const actor = await requirePlatformRole("admin");
     const body = await request.json();
     const { id, name, price_bdt, message_limit, days, is_active } = body;
 
@@ -52,6 +53,13 @@ export async function POST(request: Request) {
         .single();
 
       if (error) throw error;
+      await writePlatformAudit({
+        actor,
+        action: "subscription_plan_updated",
+        targetType: "subscription_plan",
+        targetId: id,
+        metadata: { name, price_bdt, message_limit, days, is_active },
+      });
       return NextResponse.json({ plan: data });
     } else {
       // Insert
@@ -62,10 +70,17 @@ export async function POST(request: Request) {
         .single();
 
       if (error) throw error;
+      await writePlatformAudit({
+        actor,
+        action: "subscription_plan_created",
+        targetType: "subscription_plan",
+        targetId: data.id,
+        metadata: { name, price_bdt, message_limit, days, is_active },
+      });
       return NextResponse.json({ plan: data }, { status: 201 });
     }
   } catch (err) {
-    if (err instanceof NotPlatformOwnerError) {
+    if (err instanceof NotPlatformAdminError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     console.error("[POST /api/admin/plans] unexpected error:", err);

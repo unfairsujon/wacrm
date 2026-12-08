@@ -33,21 +33,15 @@ export async function requirePlatformOwner(): Promise<{
   userId: string;
   email: string;
 }> {
-  const ownerEmail = process.env.PLATFORM_OWNER_EMAIL?.trim().toLowerCase();
-  if (!ownerEmail) {
-    throw new NotPlatformOwnerError(
-      "PLATFORM_OWNER_EMAIL is not configured on this deployment",
-    );
-  }
-
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { data: { user } } = await supabase.auth.getUser();
+  const ownerEmail = process.env.PLATFORM_OWNER_EMAIL?.trim().toLowerCase();
 
-  if (!user || !user.email || user.email.toLowerCase() !== ownerEmail) {
+  if (!ownerEmail) {
+    throw new NotPlatformOwnerError("PLATFORM_OWNER_EMAIL is not configured on this deployment");
+  }
+  if (!user?.email || user.email.toLowerCase() !== ownerEmail) {
     throw new NotPlatformOwnerError();
   }
-
   return { userId: user.id, email: user.email };
 }

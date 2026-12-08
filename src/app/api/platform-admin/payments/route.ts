@@ -11,14 +11,14 @@
 import { NextResponse } from "next/server";
 
 import {
-  requirePlatformOwner,
-  NotPlatformOwnerError,
-} from "@/lib/auth/platform-owner";
+  NotPlatformAdminError,
+  requirePlatformRole,
+} from "@/lib/auth/platform-admin";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 
 export async function GET(request: Request) {
   try {
-    await requirePlatformOwner();
+    await requirePlatformRole("finance");
 
     const url = new URL(request.url);
     const statusFilter = url.searchParams.get("status") ?? "pending";
@@ -47,7 +47,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({ payments: data ?? [] });
   } catch (err) {
-    if (err instanceof NotPlatformOwnerError) {
+    if (err instanceof NotPlatformAdminError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     console.error("[GET /api/platform-admin/payments] unexpected error:", err);
