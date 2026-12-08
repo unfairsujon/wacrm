@@ -93,6 +93,29 @@ Open <http://localhost:3000>. You'll be redirected to `/login` (or
 Prefer containers? See [docs/docker.md](./docs/docker.md) for the
 Dockerfile + Docker Compose setup.
 
+## Deploy on Cloudflare Workers
+
+This project uses the OpenNext Cloudflare adapter to run Next.js on
+an isolated Worker named `unfairchart-crm-app`, served on its
+`workers.dev` address. The Wrangler config deliberately defines no
+custom domains or routes, and does not change any existing Cloudflare
+Pages project or domain. For a local Workers-runtime preview, configure
+the required values from [`.env.local.example`](./.env.local.example) in a local
+`.dev.vars` file, then run:
+
+```bash
+npm run cf:preview
+```
+
+To deploy from a machine authenticated with Wrangler, run
+`npm run cf:deploy`. For Git-based deployment, connect this repository
+to Cloudflare Workers Builds and use the OpenNext Cloudflare build/deploy
+commands. Add production secrets in Cloudflare—not in Git—including
+`SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`, and `META_APP_SECRET`.
+Set `PLATFORM_OWNER_EMAIL` to the Supabase login email authorized for
+platform administration. Public Supabase settings (`NEXT_PUBLIC_*`) must
+also be available to the production build.
+
 ## 🚀 Deploy on Hostinger (recommended)
 
 <p align="center">

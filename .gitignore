@@ -39,6 +39,13 @@ yarn-error.log*
 # Supabase CLI link metadata can contain connection details.
 /supabase/.temp/
 
+# Cloudflare local secrets and generated output.
+.dev.vars*
+!.dev.vars.example
+/.open-next/
+/.wrangler/
+/cloudflare-env.d.ts
+
 # vercel
 .vercel
 
