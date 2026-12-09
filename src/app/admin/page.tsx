@@ -46,10 +46,12 @@ interface StaffRow {
 
 interface PlanRow {
   id: string;
+  slug: string;
   name: string;
   price_bdt: number;
   message_limit: number;
   days: number;
+  features: string[];
   is_active: boolean;
 }
 
@@ -81,22 +83,27 @@ export default function AdminDashboardPage() {
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [staff, setStaff] = useState<StaffRow[]>([]);
   const [plans, setPlans] = useState<PlanRow[]>([]);
+  const [billingSettings, setBillingSettings] = useState<{
+    payment_receive_number?: string;
+    payment_methods?: string;
+    currency?: string;
+  }>({});
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
-  const [newPlan, setNewPlan] = useState({ name: "", price: "", limit: "", days: "30" });
 
   const fetchAll = useCallback(async () => {
     setError("");
     try {
-      const [overviewRes, usersRes, staffRes, plansRes, paymentsRes, auditRes] = await Promise.all([
+      const [overviewRes, usersRes, staffRes, plansRes, paymentsRes, auditRes, billingSettingsRes] = await Promise.all([
         fetch("/api/admin/overview"),
         fetch("/api/admin/users"),
         fetch("/api/admin/staff"),
         fetch("/api/admin/plans"),
         fetch("/api/platform-admin/payments?status=all"),
         fetch("/api/admin/audit?limit=100"),
+        fetch("/api/admin/billing-settings"),
       ]);
-      const [overviewBody, usersBody, staffBody, plansBody, paymentsBody, auditBody] =
+      const [overviewBody, usersBody, staffBody, plansBody, paymentsBody, auditBody, billingSettingsBody] =
         await Promise.all([
           overviewRes.json(),
           usersRes.json(),
@@ -104,12 +111,14 @@ export default function AdminDashboardPage() {
           plansRes.json(),
           paymentsRes.json(),
           auditRes.json(),
+          billingSettingsRes.json(),
         ]);
-      const responses = [overviewRes, usersRes, staffRes, plansRes, paymentsRes, auditRes];
+      const responses = [overviewRes, usersRes, staffRes, plansRes, paymentsRes, auditRes, billingSettingsRes];
       const failed = responses.findIndex((response) => !response.ok);
       if (failed >= 0) {
         setError(([
           overviewBody, usersBody, staffBody, plansBody, paymentsBody, auditBody,
+          billingSettingsBody,
         ][failed] as { error?: string }).error || "Admin request failed");
         return;
       }
@@ -119,6 +128,7 @@ export default function AdminDashboardPage() {
       setPlans((plansBody as { plans: PlanRow[] }).plans ?? []);
       setPayments((paymentsBody as { payments: PaymentRow[] }).payments ?? []);
       setAudit((auditBody as { audit: AuditRow[] }).audit ?? []);
+      setBillingSettings((billingSettingsBody as { settings: typeof billingSettings }).settings ?? {});
     } catch {
       setError("Failed to load the admin dashboard.");
     }
@@ -203,25 +213,68 @@ export default function AdminDashboardPage() {
     await fetchAll();
   };
 
-  const createPlan = async (event: React.FormEvent) => {
-    event.preventDefault();
+
+  const editPlan = async (plan: PlanRow) => {
+    const name = window.prompt("Package name", plan.name);
+    if (name === null) return;
+    const price = window.prompt("Monthly/plan price (BDT)", String(plan.price_bdt));
+    if (price === null) return;
+    const messageLimit = window.prompt("Message limit", String(plan.message_limit));
+    if (messageLimit === null) return;
+    const days = window.prompt("Validity in days", String(plan.days));
+    if (days === null) return;
+    const features = window.prompt(
+      "Package features (one per line)",
+      (plan.features ?? []).join("\n"),
+    );
+    if (features === null) return;
     const response = await fetch("/api/admin/plans", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: newPlan.name,
-        price_bdt: Number(newPlan.price),
-        message_limit: Number(newPlan.limit),
-        days: Number(newPlan.days),
-        is_active: true,
+        id: plan.id,
+        slug: plan.slug,
+        name: name.trim(),
+        price_bdt: Number(price),
+        message_limit: Number(messageLimit),
+        days: Number(days),
+        features: features.split("\n").map((item) => item.trim()).filter(Boolean),
+        is_active: plan.is_active,
       }),
     });
     if (!response.ok) {
       const body = await response.json();
-      setError(body.error || "Could not create plan");
+      setError(body.error || "Could not update package");
       return;
     }
-    setNewPlan({ name: "", price: "", limit: "", days: "30" });
+    await fetchAll();
+  };
+
+  const saveBillingSettings = async () => {
+    const paymentReceiveNumber = window.prompt(
+      "bKash/Nagad payment receive number",
+      billingSettings.payment_receive_number ?? "",
+    );
+    if (paymentReceiveNumber === null) return;
+    const currency = window.prompt(
+      "Currency (BDT, USD or OTHER)",
+      billingSettings.currency ?? "BDT",
+    );
+    if (currency === null) return;
+    const response = await fetch("/api/admin/billing-settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        paymentReceiveNumber: paymentReceiveNumber.trim(),
+        paymentMethods: ["bkash", "nagad"],
+        currency: currency.trim().toUpperCase(),
+      }),
+    });
+    if (!response.ok) {
+      const body = await response.json();
+      setError(body.error || "Could not save billing settings");
+      return;
+    }
     await fetchAll();
   };
 
@@ -353,18 +406,41 @@ export default function AdminDashboardPage() {
         </TabsContent>
 
         <TabsContent value="plans" className="grid gap-4 pt-4 md:grid-cols-2">
-          <Card><CardHeader><CardTitle>Subscription plans</CardTitle></CardHeader><CardContent className="space-y-2">
-            {plans.map((plan) => <div key={plan.id} className="flex items-center justify-between rounded-lg border border-border p-3"><div><p className="font-semibold">{plan.name}</p><p className="text-xs text-muted-foreground">৳{plan.price_bdt} · {plan.message_limit} messages · {plan.days} days</p></div><Badge>{plan.is_active ? "Active" : "Hidden"}</Badge></div>)}
+          <Card><CardHeader><CardTitle>Subscription packages</CardTitle><CardDescription>Basic, Standard, Premium and Ultra can be fully configured.</CardDescription></CardHeader><CardContent className="space-y-3">
+            {plans.map((plan) => (
+              <div key={plan.id} className="rounded-lg border border-border p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold">{plan.name}</p>
+                    <p className="text-xs text-muted-foreground">৳{plan.price_bdt} · {plan.message_limit.toLocaleString()} messages · {plan.days} days</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge>{plan.is_active ? "Active" : "Hidden"}</Badge>
+                    <Button size="sm" variant="outline" onClick={() => editPlan(plan)}>Edit</Button>
+                  </div>
+                </div>
+                {(plan.features ?? []).length > 0 && (
+                  <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+                    {plan.features.map((feature) => <li key={feature}>• {feature}</li>)}
+                  </ul>
+                )}
+              </div>
+            ))}
           </CardContent></Card>
-          <Card><CardHeader><CardTitle>Create plan</CardTitle></CardHeader><CardContent>
-            <form className="space-y-3" onSubmit={createPlan}>
-              <Input placeholder="Plan name" value={newPlan.name} onChange={(event) => setNewPlan((old) => ({ ...old, name: event.target.value }))} required />
-              <Input type="number" placeholder="Price (BDT)" value={newPlan.price} onChange={(event) => setNewPlan((old) => ({ ...old, price: event.target.value }))} required />
-              <Input type="number" placeholder="Message limit" value={newPlan.limit} onChange={(event) => setNewPlan((old) => ({ ...old, limit: event.target.value }))} required />
-              <Input type="number" placeholder="Days" value={newPlan.days} onChange={(event) => setNewPlan((old) => ({ ...old, days: event.target.value }))} required />
-              <Button type="submit" className="w-full">Create plan</Button>
-            </form>
-          </CardContent></Card>
+          <Card>
+            <CardHeader><CardTitle>Payment settings</CardTitle><CardDescription>Customer checkout payment number and currency.</CardDescription></CardHeader>
+            <CardContent className="space-y-3">
+              <div className="rounded-lg border border-border p-3 text-sm">
+                <p className="text-muted-foreground">Receive number</p>
+                <p className="font-mono font-semibold">{billingSettings.payment_receive_number ?? "01745479863"}</p>
+              </div>
+              <div className="rounded-lg border border-border p-3 text-sm">
+                <p className="text-muted-foreground">Currency / Methods</p>
+                <p>{billingSettings.currency ?? "BDT"} · {(billingSettings.payment_methods ?? "bkash,nagad").replaceAll(",", ", ")}</p>
+              </div>
+              <Button className="w-full" onClick={saveBillingSettings}>Edit payment settings</Button>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="audit" className="pt-4">

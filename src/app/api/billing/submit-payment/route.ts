@@ -20,7 +20,8 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from "@/lib/rate-limit";
-import { getPlan, isBillingPlanId, isPaymentMethod } from "@/lib/billing/plans";
+import { isPaymentMethod } from "@/lib/billing/plans";
+import { supabaseAdmin } from "@/lib/flows/admin-client";
 
 const MAX_TRX_ID_LEN = 60;
 const MAX_SENDER_LEN = 20;
@@ -40,16 +41,16 @@ export async function POST(request: Request) {
 
     const body = (await request.json().catch(() => null)) as
       | {
-          plan?: unknown;
+          planId?: unknown;
           method?: unknown;
           senderNumber?: unknown;
           trxId?: unknown;
         }
       | null;
 
-    if (!body || !isBillingPlanId(body.plan)) {
+    if (!body || typeof body.planId !== "string") {
       return NextResponse.json(
-        { error: "'plan' must be '30day' or '1year'" },
+        { error: "'planId' is required" },
         { status: 400 },
       );
     }
@@ -76,15 +77,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const plan = getPlan(body.plan);
+    const admin = supabaseAdmin();
+    const { data: plan, error: planError } = await admin
+      .from("subscription_plans")
+      .select("id,name,slug,price_bdt,message_limit,days,is_active")
+      .eq("id", body.planId)
+      .eq("is_active", true)
+      .maybeSingle();
+    if (planError || !plan) {
+      return NextResponse.json({ error: "Selected package is not available" }, { status: 400 });
+    }
 
     const { data, error } = await ctx.supabase
       .from("payment_submissions")
       .insert({
         account_id: ctx.accountId,
         submitted_by_user_id: ctx.userId,
-        plan: plan.id,
-        amount_bdt: plan.priceBdt,
+        plan: plan.slug === "ultra" ? "1year" : "30day",
+        plan_id: plan.id,
+        amount_bdt: plan.price_bdt,
         method: body.method,
         sender_number: senderNumber,
         trx_id: trxId,

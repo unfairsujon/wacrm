@@ -15,12 +15,27 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { CheckCircle2, Clock, Copy, LifeBuoy, ShieldAlert } from "lucide-react";
 import {
-  BILLING_PLANS,
-  PAYMENT_RECEIVE_NUMBER,
   TELEGRAM_SUPPORT_URL,
   type BillingPlanId,
   type PaymentMethod,
 } from "@/lib/billing/plans";
+
+interface CatalogPlan {
+  id: string;
+  slug: string;
+  name: string;
+  priceBdt: number;
+  messageLimit: number;
+  days: number;
+  features: string[];
+}
+
+interface CatalogResponse {
+  plans: CatalogPlan[];
+  paymentReceiveNumber: string;
+  paymentMethods: PaymentMethod[];
+  currency: "BDT" | "USD" | "OTHER";
+}
 
 interface StatusResponse {
   status: "trial" | "active" | "pending_review" | "expired";
@@ -46,7 +61,8 @@ function daysLeft(iso: string): number {
 export default function BillingPage() {
   const [data, setData] = useState<StatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [plan, setPlan] = useState<BillingPlanId>("30day");
+  const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
+  const [planId, setPlanId] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("bkash");
   const [senderNumber, setSenderNumber] = useState("");
   const [trxId, setTrxId] = useState("");
@@ -58,8 +74,21 @@ export default function BillingPage() {
     setLoading(true);
     try {
       const res = await fetch("/api/billing/status");
-      if (res.ok) {
-        setData(await res.json());
+      const catalogRes = await fetch("/api/billing/catalog");
+      if (res.ok) setData(await res.json());
+      if (catalogRes.ok) {
+        const nextCatalog = await catalogRes.json() as CatalogResponse;
+        setCatalog(nextCatalog);
+        setPlanId((current) =>
+          current && nextCatalog.plans.some((plan) => plan.id === current)
+            ? current
+            : nextCatalog.plans[0]?.id ?? "",
+        );
+        setMethod((current) =>
+          nextCatalog.paymentMethods.includes(current)
+            ? current
+            : nextCatalog.paymentMethods[0] ?? "bkash",
+        );
       }
     } finally {
       setLoading(false);
@@ -71,7 +100,7 @@ export default function BillingPage() {
   }, [load]);
 
   const handleCopy = () => {
-    navigator.clipboard?.writeText(PAYMENT_RECEIVE_NUMBER).catch(() => {});
+    navigator.clipboard?.writeText(catalog?.paymentReceiveNumber ?? "").catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -84,13 +113,17 @@ export default function BillingPage() {
       setFormError("Please fill in your number and the transaction ID.");
       return;
     }
+    if (!planId) {
+      setFormError("Please choose a package.");
+      return;
+    }
 
     setSubmitting(true);
     try {
       const res = await fetch("/api/billing/submit-payment", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan, method, senderNumber, trxId }),
+        body: JSON.stringify({ planId, method, senderNumber, trxId }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -111,7 +144,7 @@ export default function BillingPage() {
     );
   }
 
-  const selectedPlan = BILLING_PLANS.find((p) => p.id === plan)!;
+  const selectedPlan = catalog?.plans.find((p) => p.id === planId) ?? catalog?.plans[0];
 
   return (
     <div className="flex min-h-screen items-start justify-center bg-background px-4 py-10">
@@ -203,16 +236,16 @@ export default function BillingPage() {
             <CardContent>
               <form onSubmit={handleSubmit} className="flex flex-col gap-5">
                 <RadioGroup
-                  value={plan}
-                  onValueChange={(v) => setPlan(v as BillingPlanId)}
-                  className="grid grid-cols-2 gap-3"
+                  value={planId}
+                  onValueChange={setPlanId}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
                 >
-                  {BILLING_PLANS.map((p) => (
+                  {(catalog?.plans ?? []).map((p) => (
                     <Label
                       key={p.id}
                       htmlFor={`plan-${p.id}`}
                       className={`flex cursor-pointer flex-col gap-1 rounded-lg border p-3 ${
-                        plan === p.id
+                        planId === p.id
                           ? "border-primary bg-primary/10"
                           : "border-border"
                       }`}
@@ -220,12 +253,22 @@ export default function BillingPage() {
                       <div className="flex items-center gap-2">
                         <RadioGroupItem value={p.id} id={`plan-${p.id}`} />
                         <span className="text-sm font-medium text-foreground">
-                          {p.label}
+                          {p.name}
                         </span>
                       </div>
                       <span className="text-lg font-semibold text-foreground">
                         ৳{p.priceBdt}
                       </span>
+                      <span className="text-xs text-muted-foreground">
+                        {p.messageLimit.toLocaleString()} messages / {p.days} days
+                      </span>
+                      {p.features.length > 0 && (
+                        <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+                          {p.features.map((feature) => (
+                            <li key={feature}>• {feature}</li>
+                          ))}
+                        </ul>
+                      )}
                     </Label>
                   ))}
                 </RadioGroup>
@@ -234,13 +277,13 @@ export default function BillingPage() {
                   <p className="text-xs text-muted-foreground">
                     Send{" "}
                     <span className="font-semibold text-foreground">
-                      ৳{selectedPlan.priceBdt}
+                      ৳{selectedPlan?.priceBdt ?? 0}
                     </span>{" "}
                     via bKash or Nagad (Send Money) to:
                   </p>
                   <div className="mt-1 flex items-center gap-2">
                     <span className="text-lg font-mono font-semibold text-foreground">
-                      {PAYMENT_RECEIVE_NUMBER}
+                      {catalog?.paymentReceiveNumber ?? ""}
                     </span>
                     <button
                       type="button"
@@ -261,14 +304,16 @@ export default function BillingPage() {
                   onValueChange={(v) => setMethod(v as PaymentMethod)}
                   className="flex gap-4"
                 >
-                  <Label htmlFor="method-bkash" className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
-                    <RadioGroupItem value="bkash" id="method-bkash" />
-                    bKash
-                  </Label>
-                  <Label htmlFor="method-nagad" className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
-                    <RadioGroupItem value="nagad" id="method-nagad" />
-                    Nagad
-                  </Label>
+                  {(catalog?.paymentMethods ?? ["bkash", "nagad"]).map((paymentMethod) => (
+                    <Label
+                      key={paymentMethod}
+                      htmlFor={`method-${paymentMethod}`}
+                      className="flex cursor-pointer items-center gap-2 text-sm capitalize text-foreground"
+                    >
+                      <RadioGroupItem value={paymentMethod} id={`method-${paymentMethod}`} />
+                      {paymentMethod}
+                    </Label>
+                  ))}
                 </RadioGroup>
 
                 <div className="flex flex-col gap-2">

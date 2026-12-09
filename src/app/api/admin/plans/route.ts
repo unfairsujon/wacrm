@@ -39,7 +39,19 @@ export async function POST(request: Request) {
   try {
     const actor = await requirePlatformRole("admin");
     const body = await request.json();
-    const { id, name, price_bdt, message_limit, days, is_active } = body;
+    const { id, slug, name, price_bdt, message_limit, days, features, is_active } = body;
+    const allowedSlugs = new Set(["basic", "standard", "premium", "ultra"]);
+    if (slug && !allowedSlugs.has(slug)) {
+      return NextResponse.json({ error: "Package slug is not supported" }, { status: 400 });
+    }
+    if (!Number.isInteger(price_bdt) || price_bdt < 0 ||
+        !Number.isInteger(message_limit) || message_limit < 1 ||
+        !Number.isInteger(days) || days < 1) {
+      return NextResponse.json({ error: "Invalid package pricing or limits" }, { status: 400 });
+    }
+    if (!Array.isArray(features) || features.some((item) => typeof item !== "string")) {
+      return NextResponse.json({ error: "Features must be a text list" }, { status: 400 });
+    }
 
     const admin = supabaseAdmin();
 
@@ -47,7 +59,7 @@ export async function POST(request: Request) {
       // Update
       const { data, error } = await admin
         .from("subscription_plans")
-        .update({ name, price_bdt, message_limit, days, is_active })
+        .update({ name, slug, price_bdt, message_limit, days, features: features.map((item: string) => item.trim()).filter(Boolean), is_active })
         .eq("id", id)
         .select()
         .single();
@@ -62,22 +74,10 @@ export async function POST(request: Request) {
       });
       return NextResponse.json({ plan: data });
     } else {
-      // Insert
-      const { data, error } = await admin
-        .from("subscription_plans")
-        .insert({ name, price_bdt, message_limit, days, is_active: is_active ?? true })
-        .select()
-        .single();
-
-      if (error) throw error;
-      await writePlatformAudit({
-        actor,
-        action: "subscription_plan_created",
-        targetType: "subscription_plan",
-        targetId: data.id,
-        metadata: { name, price_bdt, message_limit, days, is_active },
-      });
-      return NextResponse.json({ plan: data }, { status: 201 });
+      return NextResponse.json(
+        { error: "Packages are fixed to Basic, Standard, Premium and Ultra" },
+        { status: 400 },
+      );
     }
   } catch (err) {
     if (err instanceof NotPlatformAdminError) {

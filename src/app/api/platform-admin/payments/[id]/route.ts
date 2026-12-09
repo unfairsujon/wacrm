@@ -52,7 +52,7 @@ export async function POST(
 
     const { data: submission, error: fetchErr } = await admin
       .from("payment_submissions")
-      .select("id, account_id, plan, status")
+      .select("id, account_id, plan, plan_id, status")
       .eq("id", id)
       .single();
 
@@ -97,7 +97,20 @@ export async function POST(
     }
 
     if (action === "approve") {
-      const plan = getPlan(submission.plan);
+      let planDays = 30;
+      if (submission.plan_id) {
+        const { data: selectedPlan, error: planError } = await admin
+          .from("subscription_plans")
+          .select("days,message_limit,name")
+          .eq("id", submission.plan_id)
+          .maybeSingle();
+        if (planError || !selectedPlan) {
+          return NextResponse.json({ error: "Payment package no longer exists" }, { status: 500 });
+        }
+        planDays = selectedPlan.days;
+      } else if (isBillingPlanId(submission.plan)) {
+        planDays = getPlan(submission.plan).days;
+      }
 
       const { data: account, error: accountErr } = await admin
         .from("accounts")
@@ -121,7 +134,7 @@ export async function POST(
         ? new Date(account.subscription_active_until)
         : null;
       const base = currentActiveUntil && currentActiveUntil > now ? currentActiveUntil : now;
-      const newActiveUntil = new Date(base.getTime() + plan.days * 24 * 60 * 60 * 1000);
+      const newActiveUntil = new Date(base.getTime() + planDays * 24 * 60 * 60 * 1000);
 
       const { error: extendErr } = await admin
         .from("accounts")
