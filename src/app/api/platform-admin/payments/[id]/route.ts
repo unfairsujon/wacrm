@@ -100,10 +100,11 @@ export async function POST(
       let planDays = 30;
       let selectedPlanName: string | null = null;
       let selectedMessageLimit = 5000;
+      let selectedPlanId: string | null = submission.plan_id;
       if (submission.plan_id) {
         const { data: selectedPlan, error: planError } = await admin
           .from("subscription_plans")
-          .select("days,message_limit,name")
+          .select("id,days,message_limit,name")
           .eq("id", submission.plan_id)
           .maybeSingle();
         if (planError || !selectedPlan) {
@@ -112,6 +113,7 @@ export async function POST(
         planDays = selectedPlan.days;
         selectedPlanName = selectedPlan.name;
         selectedMessageLimit = selectedPlan.message_limit;
+        selectedPlanId = selectedPlan.id;
       } else if (isBillingPlanId(submission.plan)) {
         planDays = getPlan(submission.plan).days;
         selectedPlanName = getPlan(submission.plan).label;
@@ -147,6 +149,10 @@ export async function POST(
         .update({
           subscription_active_until: newActiveUntil.toISOString(),
           current_plan_name: selectedPlanName,
+          current_plan_id: selectedPlanId,
+          feature_overrides: {},
+          plan_assigned_at: new Date().toISOString(),
+          plan_assigned_by: actor.userId,
           message_quota_limit: selectedMessageLimit,
           messages_used_this_period: 0,
           is_paused: false,

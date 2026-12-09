@@ -10,6 +10,7 @@ import { latestUserMessage } from '@/lib/ai/query'
 import { logAiUsage } from '@/lib/ai/usage'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { AiError } from '@/lib/ai/types'
+import { accountHasFeature } from '@/lib/billing/account-entitlements'
 
 /**
  * POST /api/ai/draft  (agent+)
@@ -23,6 +24,12 @@ import { AiError } from '@/lib/ai/types'
 export async function POST(request: Request) {
   try {
     const { supabase, accountId, userId } = await requireRole('agent')
+    if (!(await accountHasFeature(supabase, accountId, 'ai'))) {
+      return NextResponse.json(
+        { error: 'AI replies are not included in your package. Upgrade to Premium or Ultra.' },
+        { status: 402 },
+      )
+    }
 
     const userLimit = checkRateLimit(`ai-draft:${userId}`, RATE_LIMITS.aiDraft)
     if (!userLimit.success) return rateLimitResponse(userLimit)

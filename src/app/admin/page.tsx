@@ -23,6 +23,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
 
 interface AccountRow {
   id: string;
@@ -80,6 +90,21 @@ interface AuditRow {
   created_at: string;
 }
 
+const FEATURE_OPTIONS = [
+  ["shared_inbox", "Shared inbox"],
+  ["contacts", "Contacts and tags"],
+  ["pipelines", "Sales pipelines"],
+  ["broadcasts", "Broadcast campaigns"],
+  ["automations", "Automations"],
+  ["flows", "No-code flows"],
+  ["ai", "AI replies"],
+  ["analytics", "Advanced reports"],
+  ["api", "Public API"],
+  ["team", "Team management"],
+  ["integrations", "Custom integrations"],
+  ["priority_support", "Priority support"],
+] as const;
+
 export default function AdminDashboardPage() {
   const router = useRouter();
   const [error, setError] = useState("");
@@ -95,6 +120,30 @@ export default function AdminDashboardPage() {
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
+  const [archiveTarget, setArchiveTarget] = useState<AccountRow | null>(null);
+  const [archiveReason, setArchiveReason] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<AccountRow | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [impersonateTarget, setImpersonateTarget] = useState<AccountRow | null>(null);
+  const [impersonateReason, setImpersonateReason] = useState("");
+  const [planTarget, setPlanTarget] = useState<PlanRow | null>(null);
+  const [planDraft, setPlanDraft] = useState<{
+    name: string;
+    price: string;
+    messageLimit: string;
+    days: string;
+    features: string;
+  } | null>(null);
+  const [paymentSettingsOpen, setPaymentSettingsOpen] = useState(false);
+  const [paymentNumberDraft, setPaymentNumberDraft] = useState("");
+  const [paymentCurrencyDraft, setPaymentCurrencyDraft] = useState("BDT");
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [staffEmail, setStaffEmail] = useState("");
+  const [staffRole, setStaffRole] = useState("viewer");
+  const [removeStaffTarget, setRemoveStaffTarget] = useState<string | null>(null);
+  const [assignPlanTarget, setAssignPlanTarget] = useState<AccountRow | null>(null);
+  const [assignPlanId, setAssignPlanId] = useState("");
+  const [featureOverrides, setFeatureOverrides] = useState<Record<string, boolean>>({});
 
   const fetchAll = useCallback(async () => {
     setError("");
@@ -163,88 +212,138 @@ export default function AdminDashboardPage() {
   };
 
   const archiveAccount = async (account: AccountRow) => {
-    const reason = window.prompt(`Why is ${account.name} being archived?`);
-    if (!reason?.trim()) return;
-    await accountAction(account.id, "archive_account", { reason });
+    setArchiveTarget(account);
+    setArchiveReason("");
   };
 
   const deleteAccount = async (account: AccountRow) => {
-    const first = window.prompt(`Type DELETE to permanently delete "${account.name}"`);
-    if (first !== "DELETE") return;
-    await accountAction(account.id, "delete_account", { confirmed: true });
+    setDeleteTarget(account);
+    setDeleteConfirmation("");
   };
 
   const impersonate = async (account: AccountRow) => {
-    const reason = window.prompt(`Support reason for opening ${account.name} (required):`);
-    if (!reason?.trim()) return;
+    setImpersonateTarget(account);
+    setImpersonateReason("");
+  };
+
+  const confirmImpersonate = async () => {
+    if (!impersonateTarget || !impersonateReason.trim()) return;
     const response = await fetch("/api/admin/impersonate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accountId: account.id, reason }),
+      body: JSON.stringify({ accountId: impersonateTarget.id, reason: impersonateReason }),
     });
     const body = await response.json();
     if (!response.ok) {
       setError(body.error || "Could not start impersonation");
       return;
     }
+    setImpersonateTarget(null);
+    setImpersonateReason("");
     window.open(body.actionLink, "_blank", "noopener,noreferrer");
   };
 
   const addStaff = async () => {
-    const email = window.prompt("Existing Supabase user email:");
-    if (!email?.trim()) return;
-    const role = window.prompt("Role: admin, support, finance, or viewer")?.toLowerCase();
-    if (!["admin", "support", "finance", "viewer"].includes(role ?? "")) return;
+    setStaffEmail("");
+    setStaffRole("viewer");
+    setStaffModalOpen(true);
+  };
+
+  const confirmAddStaff = async () => {
+    if (!staffEmail.trim()) return;
     const response = await fetch("/api/admin/staff", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: email.trim(), role }),
+      body: JSON.stringify({ email: staffEmail.trim(), role: staffRole }),
     });
     if (!response.ok) {
       const body = await response.json();
       setError(body.error || "Could not add staff");
       return;
     }
+    setStaffModalOpen(false);
+    setStaffEmail("");
     await fetchAll();
   };
 
   const removeStaff = async (userId: string) => {
-    if (!window.confirm("Remove this staff role? The owner's role will never be removed.")) return;
+    setRemoveStaffTarget(userId);
+  };
+
+  const confirmRemoveStaff = async () => {
+    if (!removeStaffTarget) return;
     await fetch("/api/admin/staff", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId }),
+      body: JSON.stringify({ userId: removeStaffTarget }),
     });
+    setRemoveStaffTarget(null);
+    await fetchAll();
+  };
+
+  const openAssignPlan = (account: AccountRow) => {
+    setAssignPlanTarget(account);
+    setAssignPlanId(plans.find((plan) => plan.name === account.current_plan_name)?.id ?? plans[0]?.id ?? "");
+    setFeatureOverrides({});
+  };
+
+  const confirmAssignPlan = async () => {
+    if (!assignPlanTarget || !assignPlanId) return;
+    const response = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        accountId: assignPlanTarget.id,
+        action: "assign_plan",
+        planId: assignPlanId,
+        featureOverrides,
+      }),
+    });
+    if (!response.ok) {
+      const body = await response.json();
+      setError(body.error || "Could not assign package");
+      return;
+    }
+    setAssignPlanTarget(null);
+    setAssignPlanId("");
+    setFeatureOverrides({});
     await fetchAll();
   };
 
 
   const editPlan = async (plan: PlanRow) => {
-    const name = window.prompt("Package name", plan.name);
-    if (name === null) return;
-    const price = window.prompt("Monthly/plan price (BDT)", String(plan.price_bdt));
-    if (price === null) return;
-    const messageLimit = window.prompt("Message limit", String(plan.message_limit));
-    if (messageLimit === null) return;
-    const days = window.prompt("Validity in days", String(plan.days));
-    if (days === null) return;
-    const features = window.prompt(
-      "Package features (one per line)",
-      (plan.features ?? []).join("\n"),
-    );
-    if (features === null) return;
+    setPlanTarget(plan);
+    setPlanDraft({
+      name: plan.name,
+      price: String(plan.price_bdt),
+      messageLimit: String(plan.message_limit),
+      days: String(plan.days),
+      features: (plan.features ?? []).join("\n"),
+    });
+  };
+
+  const savePlan = async () => {
+    if (!planTarget || !planDraft) return;
+    const featureKeys = FEATURE_OPTIONS
+      .filter(([, label]) =>
+        planDraft.features
+          .split("\n")
+          .some((feature) => feature.trim().toLowerCase() === label.toLowerCase()),
+      )
+      .map(([key]) => key);
     const response = await fetch("/api/admin/plans", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        id: plan.id,
-        slug: plan.slug,
-        name: name.trim(),
-        price_bdt: Number(price),
-        message_limit: Number(messageLimit),
-        days: Number(days),
-        features: features.split("\n").map((item) => item.trim()).filter(Boolean),
-        is_active: plan.is_active,
+        id: planTarget.id,
+        slug: planTarget.slug,
+        name: planDraft.name.trim(),
+        price_bdt: Number(planDraft.price),
+        message_limit: Number(planDraft.messageLimit),
+        days: Number(planDraft.days),
+        features: planDraft.features.split("\n").map((item) => item.trim()).filter(Boolean),
+        feature_keys: featureKeys,
+        is_active: planTarget.is_active,
       }),
     });
     if (!response.ok) {
@@ -252,27 +351,25 @@ export default function AdminDashboardPage() {
       setError(body.error || "Could not update package");
       return;
     }
+    setPlanTarget(null);
+    setPlanDraft(null);
     await fetchAll();
   };
 
   const saveBillingSettings = async () => {
-    const paymentReceiveNumber = window.prompt(
-      "bKash/Nagad payment receive number",
-      billingSettings.payment_receive_number ?? "",
-    );
-    if (paymentReceiveNumber === null) return;
-    const currency = window.prompt(
-      "Currency (BDT, USD or OTHER)",
-      billingSettings.currency ?? "BDT",
-    );
-    if (currency === null) return;
+    setPaymentNumberDraft(billingSettings.payment_receive_number ?? "");
+    setPaymentCurrencyDraft(billingSettings.currency ?? "BDT");
+    setPaymentSettingsOpen(true);
+  };
+
+  const confirmBillingSettings = async () => {
     const response = await fetch("/api/admin/billing-settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        paymentReceiveNumber: paymentReceiveNumber.trim(),
+        paymentReceiveNumber: paymentNumberDraft.trim(),
         paymentMethods: ["bkash", "nagad"],
-        currency: currency.trim().toUpperCase(),
+        currency: paymentCurrencyDraft.trim().toUpperCase(),
       }),
     });
     if (!response.ok) {
@@ -280,6 +377,7 @@ export default function AdminDashboardPage() {
       setError(body.error || "Could not save billing settings");
       return;
     }
+    setPaymentSettingsOpen(false);
     await fetchAll();
   };
 
@@ -395,6 +493,7 @@ export default function AdminDashboardPage() {
                     <div className="text-xs text-muted-foreground">Trial ends {new Date(account.trial_ends_at).toLocaleDateString()}</div>
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" onClick={() => impersonate(account)}><Eye className="mr-1 size-3" />Open</Button>
+                      <Button size="sm" variant="outline" onClick={() => openAssignPlan(account)}>Assign plan</Button>
                       <Button size="sm" variant="outline" onClick={() => accountAction(account.id, "update_status", { is_banned: account.is_banned, is_paused: !account.is_paused, message_quota_limit: account.message_quota_limit })}><Pause className="mr-1 size-3" />{account.is_paused ? "Resume" : "Pause"}</Button>
                       <Button
                         size="sm"
@@ -490,6 +589,134 @@ export default function AdminDashboardPage() {
           </CardContent></Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={!!planTarget} onOpenChange={(open) => { if (!open) setPlanTarget(null); }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit subscription package</DialogTitle>
+            <DialogDescription>Configure package name, price, quota, duration and included features.</DialogDescription>
+          </DialogHeader>
+          {planDraft && (
+            <div className="grid gap-3">
+              <div className="space-y-1"><Label>Package name</Label><Input value={planDraft.name} onChange={(e) => setPlanDraft({ ...planDraft, name: e.target.value })} /></div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1"><Label>Price (BDT)</Label><Input type="number" value={planDraft.price} onChange={(e) => setPlanDraft({ ...planDraft, price: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Validity (days)</Label><Input type="number" value={planDraft.days} onChange={(e) => setPlanDraft({ ...planDraft, days: e.target.value })} /></div>
+              </div>
+              <div className="space-y-1"><Label>Message limit</Label><Input type="number" value={planDraft.messageLimit} onChange={(e) => setPlanDraft({ ...planDraft, messageLimit: e.target.value })} /></div>
+              <div className="space-y-2">
+                <Label>Included features</Label>
+                <div className="grid max-h-52 grid-cols-1 gap-2 overflow-y-auto rounded-lg border border-border p-3 sm:grid-cols-2">
+                  {FEATURE_OPTIONS.map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={planDraft.features.split("\n").some((feature) => feature.toLowerCase().includes(label.toLowerCase()))}
+                        onChange={(event) => {
+                          const lines = planDraft.features.split("\n").map((line) => line.trim()).filter(Boolean);
+                          const next = event.target.checked
+                            ? [...lines.filter((line) => line.toLowerCase() !== label.toLowerCase()), label]
+                            : lines.filter((line) => line.toLowerCase() !== label.toLowerCase());
+                          setPlanDraft({ ...planDraft, features: next.join("\n") });
+                        }}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1"><Label>Custom feature text</Label><Textarea value={planDraft.features} onChange={(e) => setPlanDraft({ ...planDraft, features: e.target.value })} /></div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPlanTarget(null)}>Cancel</Button>
+            <Button onClick={savePlan}>Save package</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!assignPlanTarget} onOpenChange={(open) => { if (!open) setAssignPlanTarget(null); }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Assign package manually</DialogTitle>
+            <DialogDescription>{assignPlanTarget?.name}: set a package and optional account feature overrides.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <div className="space-y-1">
+              <Label>Subscription package</Label>
+              <select className="h-9 w-full rounded-md border border-border bg-background px-3" value={assignPlanId} onChange={(e) => setAssignPlanId(e.target.value)}>
+                {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} — ৳{plan.price_bdt} — {plan.message_limit} messages</option>)}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label>Feature overrides</Label>
+              <div className="grid max-h-52 grid-cols-1 gap-2 overflow-y-auto rounded-lg border border-border p-3 sm:grid-cols-2">
+                {FEATURE_OPTIONS.map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={featureOverrides[key] === true}
+                      onChange={(event) => setFeatureOverrides((old) => ({ ...old, [key]: event.target.checked }))}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAssignPlanTarget(null)}>Cancel</Button>
+            <Button onClick={confirmAssignPlan}>Assign package</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!archiveTarget} onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}>
+        <DialogContent><DialogHeader><DialogTitle>Archive customer</DialogTitle><DialogDescription>Provide a reason. The account will be paused.</DialogDescription></DialogHeader>
+          <div className="space-y-1"><Label>Archive reason</Label><Textarea value={archiveReason} onChange={(e) => setArchiveReason(e.target.value)} /></div>
+          <DialogFooter><Button variant="outline" onClick={() => setArchiveTarget(null)}>Cancel</Button><Button onClick={async () => { if (!archiveTarget || !archiveReason.trim()) return; await accountAction(archiveTarget.id, "archive_account", { reason: archiveReason }); setArchiveTarget(null); }}>Archive</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
+        <DialogContent><DialogHeader><DialogTitle>Permanently delete customer</DialogTitle><DialogDescription>This action is owner-only and removes the account and auth users.</DialogDescription></DialogHeader>
+          <div className="space-y-1"><Label>Type DELETE to confirm</Label><Input value={deleteConfirmation} onChange={(e) => setDeleteConfirmation(e.target.value)} /></div>
+          <DialogFooter><Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button><Button variant="destructive" disabled={deleteConfirmation !== "DELETE"} onClick={async () => { if (!deleteTarget) return; await accountAction(deleteTarget.id, "delete_account", { confirmed: true }); setDeleteTarget(null); }}>Delete permanently</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!impersonateTarget} onOpenChange={(open) => { if (!open) setImpersonateTarget(null); }}>
+        <DialogContent><DialogHeader><DialogTitle>Open customer account</DialogTitle><DialogDescription>Provide a support reason. This action is audited.</DialogDescription></DialogHeader>
+          <div className="space-y-1"><Label>Support reason</Label><Textarea value={impersonateReason} onChange={(e) => setImpersonateReason(e.target.value)} /></div>
+          <DialogFooter><Button variant="outline" onClick={() => setImpersonateTarget(null)}>Cancel</Button><Button onClick={confirmImpersonate} disabled={!impersonateReason.trim()}>Open account</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={staffModalOpen} onOpenChange={setStaffModalOpen}>
+        <DialogContent><DialogHeader><DialogTitle>Add platform staff</DialogTitle><DialogDescription>The account must already exist in Supabase Auth.</DialogDescription></DialogHeader>
+          <div className="grid gap-3">
+            <div className="space-y-1"><Label>Email</Label><Input value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} /></div>
+            <div className="space-y-1"><Label>Role</Label><select className="h-9 w-full rounded-md border border-border bg-background px-3" value={staffRole} onChange={(e) => setStaffRole(e.target.value)}><option value="viewer">Viewer</option><option value="support">Support</option><option value="finance">Finance</option><option value="admin">Admin</option></select></div>
+          </div>
+          <DialogFooter><Button variant="outline" onClick={() => setStaffModalOpen(false)}>Cancel</Button><Button onClick={confirmAddStaff}>Add staff</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!removeStaffTarget} onOpenChange={(open) => { if (!open) setRemoveStaffTarget(null); }}>
+        <DialogContent><DialogHeader><DialogTitle>Remove staff role</DialogTitle><DialogDescription>The owner role cannot be removed.</DialogDescription></DialogHeader>
+          <DialogFooter><Button variant="outline" onClick={() => setRemoveStaffTarget(null)}>Cancel</Button><Button variant="destructive" onClick={confirmRemoveStaff}>Remove role</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={paymentSettingsOpen} onOpenChange={setPaymentSettingsOpen}>
+        <DialogContent><DialogHeader><DialogTitle>Payment settings</DialogTitle><DialogDescription>Configure the customer checkout receive number and currency.</DialogDescription></DialogHeader>
+          <div className="grid gap-3">
+            <div className="space-y-1"><Label>Receive number</Label><Input value={paymentNumberDraft} onChange={(e) => setPaymentNumberDraft(e.target.value)} /></div>
+            <div className="space-y-1"><Label>Currency</Label><select className="h-9 w-full rounded-md border border-border bg-background px-3" value={paymentCurrencyDraft} onChange={(e) => setPaymentCurrencyDraft(e.target.value)}><option value="BDT">BDT</option><option value="USD">USD</option><option value="OTHER">OTHER</option></select></div>
+          </div>
+          <DialogFooter><Button variant="outline" onClick={() => setPaymentSettingsOpen(false)}>Cancel</Button><Button onClick={confirmBillingSettings}>Save settings</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

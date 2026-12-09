@@ -8,6 +8,7 @@ import {
   validateStepsForActivation,
   validateTriggerForActivation,
 } from '@/lib/automations/validate'
+import { accountHasFeature } from '@/lib/billing/account-entitlements'
 
 export async function GET() {
   const supabase = await createClient()
@@ -15,6 +16,19 @@ export async function GET() {
     data: { user },
   } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('account_id')
+    .eq('user_id', user.id)
+    .maybeSingle()
+  if (profile?.account_id &&
+      !(await accountHasFeature(supabase, profile.account_id, 'automations'))) {
+    return NextResponse.json(
+      { error: 'Automations are not included in your current package. Upgrade to Standard or higher.' },
+      { status: 402 },
+    )
+  }
 
   const { data, error } = await supabase
     .from('automations')
@@ -53,6 +67,13 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { error: 'Your profile is not linked to an account.' },
       { status: 403 },
+    )
+  }
+
+  if (!(await accountHasFeature(supabase, accountId, 'automations'))) {
+    return NextResponse.json(
+      { error: 'Automations are not included in your current package. Upgrade to Standard or higher.' },
+      { status: 402 },
     )
   }
 

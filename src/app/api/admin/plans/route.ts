@@ -39,7 +39,7 @@ export async function POST(request: Request) {
   try {
     const actor = await requirePlatformRole("admin");
     const body = await request.json();
-    const { id, slug, name, price_bdt, message_limit, days, features, is_active } = body;
+    const { id, slug, name, price_bdt, message_limit, days, features, feature_keys, is_active } = body;
     const allowedSlugs = new Set(["basic", "standard", "premium", "ultra"]);
     if (slug && !allowedSlugs.has(slug)) {
       return NextResponse.json({ error: "Package slug is not supported" }, { status: 400 });
@@ -59,7 +59,18 @@ export async function POST(request: Request) {
       // Update
       const { data, error } = await admin
         .from("subscription_plans")
-        .update({ name, slug, price_bdt, message_limit, days, features: features.map((item: string) => item.trim()).filter(Boolean), is_active })
+        .update({
+          name,
+          slug,
+          price_bdt,
+          message_limit,
+          days,
+          features: features.map((item: string) => item.trim()).filter(Boolean),
+          feature_keys: Array.isArray(feature_keys)
+            ? feature_keys.filter((item: unknown) => typeof item === "string")
+            : [],
+          is_active,
+        })
         .eq("id", id)
         .select()
         .single();

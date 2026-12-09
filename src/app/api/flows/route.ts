@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { getFlowTemplate } from '@/lib/flows/templates'
+import { accountHasFeature } from '@/lib/billing/account-entitlements'
 
 /**
  * GET /api/flows — list the caller's flows.
@@ -34,6 +35,18 @@ export async function GET() {
     return NextResponse.json(guard.body, { status: guard.status })
   }
   const { supabase } = guard
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('account_id')
+    .eq('user_id', guard.userId)
+    .maybeSingle()
+  if (profile?.account_id &&
+      !(await accountHasFeature(supabase, profile.account_id, 'flows'))) {
+    return NextResponse.json(
+      { error: 'Flows are not included in your current package. Upgrade to Premium or Ultra.' },
+      { status: 402 },
+    )
+  }
 
   const { data, error } = await supabase
     .from('flows')
@@ -74,6 +87,13 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { error: 'Your profile is not linked to an account.' },
       { status: 403 },
+    )
+  }
+
+  if (!(await accountHasFeature(supabase, accountId, 'flows'))) {
+    return NextResponse.json(
+      { error: 'Flows are not included in your current package. Upgrade to Premium or Ultra.' },
+      { status: 402 },
     )
   }
 

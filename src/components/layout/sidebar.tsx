@@ -108,6 +108,16 @@ const bottomNavItems = [
   { href: "/settings", labelKey: "settings", icon: Settings },
 ];
 
+const NAV_FEATURE: Record<string, string> = {
+  "/inbox": "shared_inbox",
+  "/contacts": "contacts",
+  "/pipelines": "pipelines",
+  "/broadcasts": "broadcasts",
+  "/automations": "automations",
+  "/flows": "flows",
+  "/agents": "ai",
+};
+
 interface SidebarProps {
   /** Controlled on mobile by the Header's hamburger button. Ignored on lg+. */
   open?: boolean;
@@ -123,11 +133,19 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const totalUnread = useTotalUnread();
   const unreadNotifications = useUnreadNotifications();
   const [canOpenAdmin, setCanOpenAdmin] = useState(false);
+  const [entitlements, setEntitlements] = useState<string[]>([]);
 
   useEffect(() => {
     void fetch("/api/admin/overview")
       .then((response) => setCanOpenAdmin(response.ok))
       .catch(() => setCanOpenAdmin(false));
+    void fetch("/api/account/entitlements")
+      .then(async (response) => {
+        if (!response.ok) return setEntitlements(["shared_inbox", "contacts"]);
+        const body = await response.json();
+        setEntitlements(body.features ?? ["shared_inbox", "contacts"]);
+      })
+      .catch(() => setEntitlements(["shared_inbox", "contacts"]));
   }, []);
   // Only surface the account-name strip when it actually carries
   // information. A solo user's personal account is named after them
@@ -220,7 +238,12 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
-            {navItems.map((item) => {
+            {navItems
+              .filter((item) => {
+                const required = NAV_FEATURE[item.href];
+                return !required || entitlements.includes(required);
+              })
+              .map((item) => {
               const isActive =
                 pathname === item.href ||
                 (item.href !== "/dashboard" && pathname.startsWith(item.href));

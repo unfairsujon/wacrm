@@ -22,6 +22,7 @@ import {
   RATE_LIMITS,
 } from '@/lib/rate-limit'
 import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
+import { accountHasFeature } from '@/lib/billing/account-entitlements'
 
 interface BroadcastResult {
   phone: string
@@ -86,6 +87,13 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: access.message },
         { status: access.statusCode },
+      )
+    }
+
+    if (!(await accountHasFeature(supabase, accountId, 'broadcasts'))) {
+      return NextResponse.json(
+        { error: 'Broadcast campaigns are not included in your current package. Upgrade to Standard or higher.' },
+        { status: 402 },
       )
     }
 

@@ -18,7 +18,7 @@ export async function GET() {
     const admin = supabaseAdmin();
     const { data, error } = await admin
       .from("accounts")
-      .select("id, name, trial_ends_at, subscription_active_until, is_banned, is_paused, message_quota_limit, messages_used_this_period, current_plan_name, created_at, archived_at")
+      .select("id, name, trial_ends_at, subscription_active_until, is_banned, is_paused, message_quota_limit, messages_used_this_period, current_plan_name, current_plan_id, feature_overrides, plan_assigned_at, created_at, archived_at")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -118,6 +118,66 @@ export async function POST(request: Request) {
         metadata: { reason },
       });
       return NextResponse.json({ success: true });
+    }
+
+    if (action === "assign_plan") {
+      const planId =
+        typeof body.planId === "string" && body.planId.trim()
+          ? body.planId.trim()
+          : null;
+      if (!planId) {
+        return NextResponse.json({ error: "Plan is required" }, { status: 400 });
+      }
+      const override =
+        body.featureOverrides && typeof body.featureOverrides === "object"
+          ? body.featureOverrides
+          : {};
+
+      const { data: plan, error: planError } = await admin
+        .from("subscription_plans")
+        .select("id,name,message_limit,days,slug")
+        .eq("id", planId)
+        .maybeSingle();
+      if (planError || !plan) {
+        return NextResponse.json({ error: "Package not found" }, { status: 404 });
+      }
+
+      const now = new Date();
+      const expires = new Date(now.getTime() + plan.days * 24 * 60 * 60 * 1000);
+      const { error: updateError } = await admin
+        .from("accounts")
+        .update({
+          current_plan_id: plan.id,
+          current_plan_name: plan.name,
+          message_quota_limit: plan.message_limit,
+          messages_used_this_period: 0,
+          subscription_active_until: expires.toISOString(),
+          feature_overrides: override,
+          plan_assigned_at: now.toISOString(),
+          plan_assigned_by: actor.userId,
+          is_paused: false,
+          is_banned: false,
+        })
+        .eq("id", accountId);
+      if (updateError) throw updateError;
+
+      await writePlatformAudit({
+        actor,
+        action: "account_plan_manually_assigned",
+        targetType: "account",
+        targetId: accountId,
+        metadata: {
+          planId: plan.id,
+          planName: plan.name,
+          messageLimit: plan.message_limit,
+          days: plan.days,
+          featureOverrides: override,
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        subscriptionActiveUntil: expires.toISOString(),
+      });
     }
 
     if (action === "delete_account") {
