@@ -8,6 +8,7 @@ import { isOptInMessage, isOptOutMessage } from '@/lib/whatsapp/anti-ban'
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
 import { reopenClosedConversation } from '@/lib/conversations/reopen'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
+import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
@@ -303,6 +304,18 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       }
 
       const config = configRows[0]
+      const access = await checkAccountMessagingAccess(
+        supabaseAdmin(),
+        config.account_id,
+      )
+      if (!access.allowed) {
+        console.warn(
+          '[webhook] inbound message dropped because account is not active:',
+          config.account_id,
+          access.reason,
+        )
+        continue
+      }
 
       const decryptedAccessToken = decrypt(config.access_token)
 

@@ -27,6 +27,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 interface AccountRow {
   id: string;
   name: string;
+  owner_email: string | null;
+  owner_name: string | null;
+  whatsapp_phone: string | null;
+  whatsapp_status: string;
   trial_ends_at: string;
   subscription_active_until: string | null;
   is_banned: boolean;
@@ -90,6 +94,7 @@ export default function AdminDashboardPage() {
   }>({});
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [customerSearch, setCustomerSearch] = useState("");
 
   const fetchAll = useCallback(async () => {
     setError("");
@@ -347,7 +352,27 @@ export default function AdminDashboardPage() {
           <Card>
             <CardHeader><CardTitle>Customer accounts</CardTitle><CardDescription>Pause, archive, impersonate or permanently delete with owner approval.</CardDescription></CardHeader>
             <CardContent className="space-y-3">
-              {accounts.map((account) => {
+              <div className="flex flex-col gap-2 rounded-lg border border-border p-3 sm:flex-row sm:items-center">
+                <Input
+                  value={customerSearch}
+                  onChange={(event) => setCustomerSearch(event.target.value)}
+                  placeholder="Search by account name, email, or WhatsApp phone"
+                  className="sm:max-w-md"
+                />
+                <Badge variant="outline">{accounts.length} accounts</Badge>
+              </div>
+              {accounts
+                .filter((account) => {
+                  const query = customerSearch.trim().toLowerCase();
+                  if (!query) return true;
+                  return [
+                    account.name,
+                    account.owner_email,
+                    account.owner_name,
+                    account.whatsapp_phone,
+                  ].some((value) => value?.toLowerCase().includes(query));
+                })
+                .map((account) => {
                 const usage = account.message_quota_limit > 0
                   ? Math.round(account.messages_used_this_period / account.message_quota_limit * 100)
                   : 0;
@@ -356,6 +381,10 @@ export default function AdminDashboardPage() {
                     <div>
                       <p className="font-semibold text-foreground">{account.name}</p>
                       <p className="text-xs text-muted-foreground">{account.current_plan_name ?? "No plan"} · {account.messages_used_this_period}/{account.message_quota_limit} messages ({usage}%)</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {account.owner_email ?? "No owner email"}
+                        {account.whatsapp_phone ? ` · WhatsApp ${account.whatsapp_phone}` : " · WhatsApp not connected"}
+                      </p>
                     </div>
                     <div>
                       {account.archived_at ? <Badge variant="secondary">Archived</Badge>
@@ -367,6 +396,18 @@ export default function AdminDashboardPage() {
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" onClick={() => impersonate(account)}><Eye className="mr-1 size-3" />Open</Button>
                       <Button size="sm" variant="outline" onClick={() => accountAction(account.id, "update_status", { is_banned: account.is_banned, is_paused: !account.is_paused, message_quota_limit: account.message_quota_limit })}><Pause className="mr-1 size-3" />{account.is_paused ? "Resume" : "Pause"}</Button>
+                      <Button
+                        size="sm"
+                        variant={account.is_banned ? "outline" : "destructive"}
+                        onClick={() => accountAction(account.id, "update_status", {
+                          is_banned: !account.is_banned,
+                          is_paused: account.is_paused,
+                          message_quota_limit: account.message_quota_limit,
+                        })}
+                      >
+                        <Ban className="mr-1 size-3" />
+                        {account.is_banned ? "Unban" : "Ban"}
+                      </Button>
                       <Button size="sm" variant="outline" onClick={() => archiveAccount(account)}><Building2 className="mr-1 size-3" />Archive</Button>
                       <Button size="sm" variant="destructive" onClick={() => deleteAccount(account)}><Trash2 className="mr-1 size-3" />Delete</Button>
                     </div>

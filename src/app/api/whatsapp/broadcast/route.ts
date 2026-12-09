@@ -21,6 +21,7 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit'
+import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
 
 interface BroadcastResult {
   phone: string
@@ -79,6 +80,14 @@ export async function POST(request: Request) {
     // Nothing about that is recoverable after the fact, so the check has
     // to happen here.
     const { supabase, accountId, userId } = await requireRole('agent')
+
+    const access = await checkAccountMessagingAccess(supabase, accountId)
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: access.message },
+        { status: access.statusCode },
+      )
+    }
 
     // Per-user broadcast budget. Note: this limits how often a user
     // can *start* a campaign, not how many messages go out inside

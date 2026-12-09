@@ -25,6 +25,7 @@ import {
   resolveAntiBan,
 } from '@/lib/whatsapp/anti-ban';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { checkAccountMessagingAccess } from '@/lib/billing/account-access';
 
 import {
   sendTextMessage,
@@ -194,6 +195,15 @@ export async function sendMessageToConversation(
   accountId: string,
   params: SendMessageParams
 ): Promise<SendMessageResult> {
+  const access = await checkAccountMessagingAccess(db, accountId);
+  if (!access.allowed) {
+    throw new SendMessageError(
+      access.reason === 'quota' ? 'quota_exceeded' : 'subscription_required',
+      access.message,
+      access.statusCode,
+    );
+  }
+
   const {
     conversationId,
     messageType,

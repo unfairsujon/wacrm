@@ -25,7 +25,44 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ users: data ?? [] });
+    const accountIds = (data ?? []).map((account) => account.id);
+    const [profilesResult, configsResult] = await Promise.all([
+      admin
+        .from("profiles")
+        .select("account_id,email,full_name")
+        .in("account_id", accountIds),
+      admin
+        .from("whatsapp_config")
+        .select("account_id,phone_number_id,status")
+        .in("account_id", accountIds),
+    ]);
+
+    const profilesByAccount = new Map<string, { email?: string; name?: string }>();
+    for (const profile of profilesResult.data ?? []) {
+      if (!profilesByAccount.has(profile.account_id)) {
+        profilesByAccount.set(profile.account_id, {
+          email: profile.email ?? undefined,
+          name: profile.full_name ?? undefined,
+        });
+      }
+    }
+    const configsByAccount = new Map<string, { phoneNumberId?: string; status?: string }>();
+    for (const config of configsResult.data ?? []) {
+      configsByAccount.set(config.account_id, {
+        phoneNumberId: config.phone_number_id ?? undefined,
+        status: config.status ?? undefined,
+      });
+    }
+
+    const users = (data ?? []).map((account) => ({
+      ...account,
+      owner_email: profilesByAccount.get(account.id)?.email ?? null,
+      owner_name: profilesByAccount.get(account.id)?.name ?? null,
+      whatsapp_phone: configsByAccount.get(account.id)?.phoneNumberId ?? null,
+      whatsapp_status: configsByAccount.get(account.id)?.status ?? "disconnected",
+    }));
+
+    return NextResponse.json({ users });
   } catch (err) {
     if (err instanceof NotPlatformAdminError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -91,12 +128,25 @@ export async function POST(request: Request) {
       if (!confirmed) {
         return NextResponse.json({ error: "Permanent deletion requires explicit confirmation" }, { status: 400 });
       }
+      const { data: profiles } = await admin
+        .from("profiles")
+        .select("user_id")
+        .eq("account_id", accountId);
+      const userIds = (profiles ?? []).map((profile) => profile.user_id).filter(Boolean);
+
+      await admin.from("profiles").delete().eq("account_id", accountId);
       const { error } = await admin
         .from("accounts")
         .delete()
         .eq("id", accountId);
 
       if (error) throw error;
+      for (const userId of userIds) {
+        const { error: deleteAuthError } = await admin.auth.admin.deleteUser(userId);
+        if (deleteAuthError) {
+          console.error("[DELETE account] auth user delete error:", deleteAuthError);
+        }
+      }
       await writePlatformAudit({
         actor,
         action: "account_permanently_deleted",

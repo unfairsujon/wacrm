@@ -98,6 +98,8 @@ export async function POST(
 
     if (action === "approve") {
       let planDays = 30;
+      let selectedPlanName: string | null = null;
+      let selectedMessageLimit = 5000;
       if (submission.plan_id) {
         const { data: selectedPlan, error: planError } = await admin
           .from("subscription_plans")
@@ -108,8 +110,12 @@ export async function POST(
           return NextResponse.json({ error: "Payment package no longer exists" }, { status: 500 });
         }
         planDays = selectedPlan.days;
+        selectedPlanName = selectedPlan.name;
+        selectedMessageLimit = selectedPlan.message_limit;
       } else if (isBillingPlanId(submission.plan)) {
         planDays = getPlan(submission.plan).days;
+        selectedPlanName = getPlan(submission.plan).label;
+        selectedMessageLimit = submission.plan === "30day" ? 5000 : 50000;
       }
 
       const { data: account, error: accountErr } = await admin
@@ -138,7 +144,14 @@ export async function POST(
 
       const { error: extendErr } = await admin
         .from("accounts")
-        .update({ subscription_active_until: newActiveUntil.toISOString() })
+        .update({
+          subscription_active_until: newActiveUntil.toISOString(),
+          current_plan_name: selectedPlanName,
+          message_quota_limit: selectedMessageLimit,
+          messages_used_this_period: 0,
+          is_paused: false,
+          is_banned: false,
+        })
         .eq("id", submission.account_id);
 
       if (extendErr) {

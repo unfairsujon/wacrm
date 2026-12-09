@@ -16,6 +16,7 @@ import {
   templateContentText,
 } from '@/lib/whatsapp/template-body'
 import { supabaseAdmin } from './admin-client'
+import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
 
 // ------------------------------------------------------------
 // Automation-side Meta sender.
@@ -111,6 +112,10 @@ type SendInput =
 
 async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
+  const access = await checkAccountMessagingAccess(db, input.accountId)
+  if (!access.allowed) {
+    throw new Error(access.message)
+  }
 
   // Scope the contact + config lookups by account_id, not user_id.
   // The engine uses the service-role client (bypassing RLS); without

@@ -16,6 +16,7 @@ import {
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils'
 import { supabaseAdmin } from './admin-client'
+import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
 
 // ------------------------------------------------------------
 // Flows-side Meta sender (interactive variants).
@@ -66,6 +67,8 @@ export async function engineSendText(
   args: SendTextEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
+  const access = await checkAccountMessagingAccess(db, args.accountId)
+  if (!access.allowed) throw new Error(access.message)
 
   const { data: contact, error: contactErr } = await db
     .from('contacts')
@@ -176,6 +179,8 @@ export async function engineSendMedia(
   args: SendMediaEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
+  const access = await checkAccountMessagingAccess(db, args.accountId)
+  if (!access.allowed) throw new Error(access.message)
 
   const { data: contact, error: contactErr } = await db
     .from('contacts')
@@ -325,6 +330,8 @@ async function sendInteractiveViaMeta(
   input: SendInput,
 ): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
+  const access = await checkAccountMessagingAccess(db, input.accountId)
+  if (!access.allowed) throw new Error(access.message)
 
   // Scope the contact + whatsapp_config lookups by account_id —
   // same defense-in-depth rationale as automations/meta-send.ts.
