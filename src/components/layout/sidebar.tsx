@@ -11,6 +11,7 @@ import {
   Bell,
   Bot,
   Crown,
+  CreditCard,
   GitBranch,
   LayoutDashboard,
   LifeBuoy,
@@ -103,6 +104,7 @@ const navItems: NavItem[] = [
 ];
 
 const bottomNavItems = [
+  { href: "/billing", labelKey: "billing", icon: CreditCard },
   { href: "/settings", labelKey: "settings", icon: Settings },
 ];
 
