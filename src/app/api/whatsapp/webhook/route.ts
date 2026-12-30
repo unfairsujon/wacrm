@@ -395,7 +395,7 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
         } catch (err) {
           // One bad message must not abort the rest of the batch.
           console.error('[webhook] processMessage failed for', message?.id, err)
-          await logAutomationError(supabaseAdmin(), accountId, err, {
+          await logAutomationError(supabaseAdmin(), config.account_id, err, {
             context: 'processMessage',
             messageId: message?.id,
             phoneNumberId
