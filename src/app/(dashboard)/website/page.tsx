@@ -31,6 +31,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  MEDIA_MAX_BYTES_BY_KIND,
+  uploadAccountMedia,
+} from "@/lib/storage/upload-media";
 import { toast } from "sonner";
 
 type Category = "online_business" | "services" | "product_shop";
@@ -207,6 +211,38 @@ export default function WebsiteBuilderPage() {
   const [prodImageUrl, setProdImageUrl] = useState("");
   const [prodDescription, setProdDescription] = useState("");
   const [prodSaving, setProdSaving] = useState(false);
+  const [uploadingTarget, setUploadingTarget] = useState<
+    "product" | "logo" | "banner" | null
+  >(null);
+
+  const handleGalleryUpload = async (
+    file: File | undefined,
+    target: "product" | "logo" | "banner"
+  ) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select an image file (JPG, PNG, WebP)");
+      return;
+    }
+    if (file.size > MEDIA_MAX_BYTES_BY_KIND.image) {
+      toast.error("Image must be 5 MB or smaller");
+      return;
+    }
+    setUploadingTarget(target);
+    try {
+      const { publicUrl } = await uploadAccountMedia("chat-media", file);
+      if (target === "product") setProdImageUrl(publicUrl);
+      if (target === "logo") setLogoUrl(publicUrl);
+      if (target === "banner") setBannerUrl(publicUrl);
+      toast.success("Image uploaded from gallery!");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to upload image"
+      );
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -714,22 +750,62 @@ export default function WebsiteBuilderPage() {
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label htmlFor="logoUrl">Logo image URL (optional)</Label>
-                    <Input
-                      id="logoUrl"
-                      value={logoUrl}
-                      onChange={(e) => setLogoUrl(e.target.value)}
-                      placeholder="https://..."
-                    />
+                    <Label htmlFor="logoUrl">Logo image (upload or URL)</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        id="logoUrl"
+                        value={logoUrl}
+                        onChange={(e) => setLogoUrl(e.target.value)}
+                        placeholder="https://... or upload"
+                      />
+                      <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card-2 px-3 text-xs font-medium hover:border-primary/50">
+                        {uploadingTarget === "logo" ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <ImageIcon className="size-3.5" />
+                        )}
+                        Upload
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={uploadingTarget !== null}
+                          onChange={(e) => {
+                            void handleGalleryUpload(e.target.files?.[0], "logo");
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="bannerUrl">Hero banner image URL (optional)</Label>
-                    <Input
-                      id="bannerUrl"
-                      value={bannerUrl}
-                      onChange={(e) => setBannerUrl(e.target.value)}
-                      placeholder="https://..."
-                    />
+                    <Label htmlFor="bannerUrl">Hero banner (upload or URL)</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        id="bannerUrl"
+                        value={bannerUrl}
+                        onChange={(e) => setBannerUrl(e.target.value)}
+                        placeholder="https://... or upload"
+                      />
+                      <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card-2 px-3 text-xs font-medium hover:border-primary/50">
+                        {uploadingTarget === "banner" ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <ImageIcon className="size-3.5" />
+                        )}
+                        Upload
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={uploadingTarget !== null}
+                          onChange={(e) => {
+                            void handleGalleryUpload(e.target.files?.[0], "banner");
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
                 </div>
 
@@ -879,13 +955,41 @@ export default function WebsiteBuilderPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="prodImageUrl">Product image URL (optional)</Label>
-                  <Input
-                    id="prodImageUrl"
-                    value={prodImageUrl}
-                    onChange={(e) => setProdImageUrl(e.target.value)}
-                    placeholder="https://example.com/product.jpg"
-                  />
+                  <Label htmlFor="prodImageUrl">Product photo (upload from gallery or paste URL)</Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-md border border-primary/40 bg-primary/10 px-3.5 text-xs font-semibold text-primary transition hover:bg-primary/20">
+                      {uploadingTarget === "product" ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <ImageIcon className="size-4" />
+                      )}
+                      {uploadingTarget === "product" ? "Uploading..." : "Choose from Gallery"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={uploadingTarget !== null}
+                        onChange={(e) => {
+                          void handleGalleryUpload(e.target.files?.[0], "product");
+                          e.currentTarget.value = "";
+                        }}
+                      />
+                    </label>
+                    <Input
+                      id="prodImageUrl"
+                      className="min-w-[200px] flex-1"
+                      value={prodImageUrl}
+                      onChange={(e) => setProdImageUrl(e.target.value)}
+                      placeholder="Or paste image URL (https://...)"
+                    />
+                  </div>
+                  {prodImageUrl && (
+                    <img
+                      src={prodImageUrl}
+                      alt="Product preview"
+                      className="mt-2 h-24 w-24 rounded-lg border border-border object-cover"
+                    />
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
