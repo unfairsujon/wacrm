@@ -23,7 +23,7 @@ export async function GET() {
     const ctx = await requireRole("viewer");
     const admin = supabaseAdmin();
 
-    const [{ data: website, error }, { data: account }] = await Promise.all([
+    const [{ data: website, error }, { data: account }, { data: waConfig }] = await Promise.all([
       admin
         .from("account_websites")
         .select("*")
@@ -35,6 +35,13 @@ export async function GET() {
           "name, trial_ends_at, subscription_active_until, is_banned, is_paused, message_quota_limit, messages_used_this_period"
         )
         .eq("id", ctx.accountId)
+        .maybeSingle(),
+      admin
+        .from("whatsapp_config")
+        .select("display_phone_number")
+        .eq("account_id", ctx.accountId)
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle(),
     ]);
 
@@ -51,10 +58,21 @@ export async function GET() {
       isSubscriptionActive,
       billingStatus: billing?.status ?? "expired",
       accountName: account?.name ?? "",
+      connectedWhatsappNumber: waConfig?.display_phone_number ?? "",
     });
   } catch (err) {
     return toErrorResponse(err);
   }
+}
+
+function sanitizeOptionalUrl(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim().slice(0, 500);
+  if (!trimmed) return "";
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    return trimmed;
+  }
+  return "";
 }
 
 export async function POST(request: Request) {
@@ -104,6 +122,18 @@ export async function POST(request: Request) {
       typeof body.whatsappNumber === "string"
         ? body.whatsappNumber.replace(/[^\d+]/g, "").slice(0, 24)
         : "";
+    const heroTitle =
+      typeof body.heroTitle === "string" ? body.heroTitle.trim().slice(0, 120) : "";
+    const heroCtaText =
+      typeof body.heroCtaText === "string" ? body.heroCtaText.trim().slice(0, 50) : "";
+    const announcement =
+      typeof body.announcement === "string" ? body.announcement.trim().slice(0, 160) : "";
+    const logoUrl = sanitizeOptionalUrl(body.logoUrl);
+    const bannerUrl = sanitizeOptionalUrl(body.bannerUrl);
+    const contactEmail =
+      typeof body.contactEmail === "string" ? body.contactEmail.trim().slice(0, 120) : "";
+    const address =
+      typeof body.address === "string" ? body.address.trim().slice(0, 200) : "";
 
     const admin = supabaseAdmin();
 
@@ -131,6 +161,13 @@ export async function POST(request: Request) {
         description,
         whatsapp_number: whatsappNumber,
         accent_color: accentColor,
+        hero_title: heroTitle,
+        hero_cta_text: heroCtaText,
+        announcement,
+        logo_url: logoUrl,
+        banner_url: bannerUrl,
+        contact_email: contactEmail,
+        address,
         is_published: true,
       })
       .select("*")
@@ -192,6 +229,27 @@ export async function PATCH(request: Request) {
     }
     if (typeof body.whatsappNumber === "string") {
       updates.whatsapp_number = body.whatsappNumber.replace(/[^\d+]/g, "").slice(0, 24);
+    }
+    if (typeof body.heroTitle === "string") {
+      updates.hero_title = body.heroTitle.trim().slice(0, 120);
+    }
+    if (typeof body.heroCtaText === "string") {
+      updates.hero_cta_text = body.heroCtaText.trim().slice(0, 50);
+    }
+    if (typeof body.announcement === "string") {
+      updates.announcement = body.announcement.trim().slice(0, 160);
+    }
+    if ("logoUrl" in body) {
+      updates.logo_url = sanitizeOptionalUrl(body.logoUrl);
+    }
+    if ("bannerUrl" in body) {
+      updates.banner_url = sanitizeOptionalUrl(body.bannerUrl);
+    }
+    if (typeof body.contactEmail === "string") {
+      updates.contact_email = body.contactEmail.trim().slice(0, 120);
+    }
+    if (typeof body.address === "string") {
+      updates.address = body.address.trim().slice(0, 200);
     }
     if (typeof body.isPublished === "boolean") {
       updates.is_published = body.isPublished;
