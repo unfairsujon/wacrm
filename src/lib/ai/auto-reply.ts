@@ -108,6 +108,7 @@ export async function dispatchInboundToAiReply(
     await transcribeInboundAudioMessages(db, {
       accountId,
       conversationId,
+      inboundMessageId: args.inboundMessageId,
       config,
     });
 
@@ -167,40 +168,6 @@ export async function dispatchInboundToAiReply(
 
     const text = generated?.text ?? '';
     const handoff = generated?.handoff ?? true;
-    let isUrgentSentiment = false;
-
-    // --- সেন্টিমেন্ট অ্যানালাইসিস এবং অটো-ট্যাগিং শুরু ---
-    if (text) {
-      try {
-        const sentiment = await generateReply({
-          config,
-          systemPrompt: "Analyze the sentiment of the following message. Return ONLY one word: 'positive', 'negative', 'neutral', or 'urgent'.",
-          messages: [{ role: 'user', content: text }],
-          maxOutputTokens: 10,
-        });
-
-        const sentimentResult = sentiment.text.toLowerCase().trim();
-        const allowedSentiments = ['positive', 'negative', 'neutral', 'urgent'];
-
-        if (allowedSentiments.includes(sentimentResult)) {
-          if (sentimentResult === 'urgent') {
-            isUrgentSentiment = true;
-          }
-          const tag = `sentiment:${sentimentResult}`;
-
-          await db
-            .from('conversations')
-            .update({
-              tags: db.rpc('array_append', { array_column: 'tags', element: tag }),
-            })
-            .eq('id', conversationId)
-            .eq('account_id', accountId); // Security: IDOR protection
-        }
-      } catch (e) {
-        console.error('[ai auto-reply] sentiment/tagging failed:', e);
-      }
-    }
-    // --- সেন্টিমেন্ট অ্যানালাইসিস এবং অটো-ট্যাগিং শেষ ---
 
     if (args.inboundMessageId) {
       const currentConfig = await loadAiConfig(db, accountId);
@@ -216,7 +183,7 @@ export async function dispatchInboundToAiReply(
       if (currentResponders.data?.length) return 'skipped';
     }
 
-    if (handoff || isUrgentSentiment || !text) {
+    if (handoff || !text) {
       if (
         args.inboundMessageId &&
         !(await isStillUnansweredLatestInbound(
@@ -468,17 +435,24 @@ async function transcribeInboundAudioMessages(
   args: {
     accountId: string;
     conversationId: string;
+    inboundMessageId?: string;
     config: { provider: string; apiKey: string };
   }
 ): Promise<void> {
-  const { data: audioRows, error } = await db
+  let query = db
     .from('messages')
     .select('id, content_text, media_url, media_type')
     .eq('conversation_id', args.conversationId)
     .eq('sender_type', 'customer')
-    .eq('content_type', 'audio')
-    .order('created_at', { ascending: false })
-    .limit(3);
+    .eq('content_type', 'audio');
+
+  if (args.inboundMessageId) {
+    query = query.eq('id', args.inboundMessageId);
+  } else {
+    query = query.order('created_at', { ascending: false }).limit(1);
+  }
+
+  const { data: audioRows, error } = await query;
 
   if (error || !audioRows?.length) return;
 
