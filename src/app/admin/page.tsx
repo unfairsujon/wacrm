@@ -156,6 +156,28 @@ export default function AdminDashboardPage() {
   const [assignPlanTarget, setAssignPlanTarget] = useState<AccountRow | null>(null);
   const [assignPlanId, setAssignPlanId] = useState("");
   const [featureOverrides, setFeatureOverrides] = useState<Record<string, boolean>>({});
+  const [editSubscriptionTarget, setEditSubscriptionTarget] = useState<AccountRow | null>(null);
+  const [newExpiryDate, setNewExpiryDate] = useState("");
+
+  const updateSubscription = async () => {
+    if (!editSubscriptionTarget) return;
+    const response = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        accountId: editSubscriptionTarget.id,
+        action: "update_subscription",
+        expiryDate: newExpiryDate,
+      }),
+    });
+    if (!response.ok) {
+      const body = await response.json();
+      setError(body.error || "Could not update subscription");
+      return;
+    }
+    setEditSubscriptionTarget(null);
+    await fetchAll();
+  };
 
   const fetchAll = useCallback(async () => {
     setError("");

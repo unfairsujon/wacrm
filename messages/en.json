@@ -233,7 +233,7 @@
       "voiceTyping": "Dictate a message in Bengali",
       "stopVoiceTyping": "Stop voice typing",
       "voiceTypingHint": "Tap the audio icon to dictate in Bengali; text appears as you speak",
-      "voiceTypingPreparing": "Connecting to Gemini live transcription…",
+      "voiceTypingPreparing": "Connecting to UNFAIR CHART Live...",
       "voiceTypingRecording": "Live transcription… {seconds}s / {maxSeconds}s · pause or tap stop to finish",
       "voiceTypingTranscribing": "Finishing transcription…",
       "voiceTypingLiveFallback": "Live transcription disconnected; switching to standard transcription. Please wait…",

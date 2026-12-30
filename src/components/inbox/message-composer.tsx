@@ -69,7 +69,8 @@ const VOICE_SILENCE_MS = 1200;
 const VOICE_ACTIVITY_THRESHOLD = 0.02;
 const GEMINI_LIVE_WS_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
-const LIVE_TRANSCRIPT_FINAL_TIMEOUT_MS = 1200;
+// Live transcription timeout reduced for faster connection
+const LIVE_TRANSCRIPT_FINAL_TIMEOUT_MS = 600; // Increased responsiveness
 
 export interface SendMediaPayload {
   kind: ComposerMediaKind;

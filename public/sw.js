@@ -23,7 +23,14 @@ self.addEventListener('push', function(event) {
 
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();
-  event.waitUntil(
-    clients.openWindow(event.notification.data.url)
-  );
+
+  // Security Fix: Validate URL origin
+  const dataUrl = event.notification.data.url || '/';
+  const targetUrl = new URL(dataUrl, self.location.origin);
+
+  if (targetUrl.origin === self.location.origin) {
+    event.waitUntil(
+      clients.openWindow(targetUrl.href)
+    );
+  }
 });
