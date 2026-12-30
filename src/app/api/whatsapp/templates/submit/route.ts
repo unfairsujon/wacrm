@@ -15,6 +15,7 @@ import {
 import { buildMetaTemplatePayload } from '@/lib/whatsapp/template-components'
 import { ensureImageHeaderHandle } from '@/lib/whatsapp/template-header-handle'
 import { normalizeStatus } from '@/lib/whatsapp/template-status-normalize'
+import { getWhatsAppConfigForAccount } from '@/lib/whatsapp/account-config'
 
 /**
  * Shared upsert payload builder — both the Meta-failure path and the
@@ -138,11 +139,8 @@ export async function POST(request: Request) {
       metaTemplateId = `dry-run-${crypto.randomUUID()}`
       metaStatus = 'PENDING'
     } else {
-      const { data: config, error: configError } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
+      const { data: config, error: configError } =
+        await getWhatsAppConfigForAccount(supabase, accountId)
       if (configError || !config) {
         return NextResponse.json(
           {

@@ -23,6 +23,8 @@ import {
 } from '@/lib/rate-limit'
 import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
 import { accountHasFeature } from '@/lib/billing/account-entitlements'
+import { getWhatsAppConfigForAccount } from '@/lib/whatsapp/account-config'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 
 interface BroadcastResult {
   phone: string
@@ -72,14 +74,8 @@ export async function POST(request: Request) {
     // explicit that running broadcasts is a write operation and that
     // viewers are read-only.
     //
-    // This endpoint writes NOTHING to the database: it reads the config
-    // and template, then calls Meta directly. So unlike the rest of the
-    // app there was no RLS policy backstopping a missing role check —
-    // resolving `account_id` straight off the profile (which only needs
-    // 'viewer') was the ONLY gate, and it let a viewer blast a template
-    // to arbitrary phone numbers from the account's WhatsApp number.
-    // Nothing about that is recoverable after the fact, so the check has
-    // to happen here.
+    // The route sends directly through Meta, so role and quota checks
+    // must happen before any external message is sent.
     const { supabase, accountId, userId } = await requireRole('agent')
 
     const access = await checkAccountMessagingAccess(supabase, accountId)
@@ -97,9 +93,7 @@ export async function POST(request: Request) {
       )
     }
 
-    // Per-user broadcast budget. Note: this limits how often a user
-    // can *start* a campaign, not how many messages go out inside
-    // one — the fan-out loop below runs without additional gating.
+    // Per-user broadcast budget limits how often a campaign can start.
     const limit = checkRateLimit(`broadcast:${userId}`, RATE_LIMITS.broadcast)
     if (!limit.success) {
       return rateLimitResponse(limit)
@@ -143,11 +137,8 @@ export async function POST(request: Request) {
       )
     }
 
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
-      .eq('account_id', accountId)
-      .single()
+    const { data: config, error: configError } =
+      await getWhatsAppConfigForAccount(supabase, accountId)
 
     if (configError || !config) {
       return NextResponse.json(
@@ -183,9 +174,12 @@ export async function POST(request: Request) {
     }
     const templateRow = resolvedTemplate.row
 
-    const results: BroadcastResult[] = []
+    const results: BroadcastResult[] = recipients.map((recipient) => ({
+      phone: recipient.phone,
+      status: 'failed',
+      error: 'Not sent: message quota could not be reserved',
+    }))
     let sentCount = 0
-    let failedCount = 0
 
     // Anti-ban: never message opted-out customers; stop the run if Meta
     // starts signalling spam / throughput limits.
@@ -201,29 +195,90 @@ export async function POST(request: Request) {
         optedOut.add(sanitizePhoneForMeta(r.phone))
       }
     }
-    let aborted = false
 
-    for (const recipient of recipients) {
+    const sendCandidates: Array<{ recipient: NewRecipient; index: number }> = []
+    recipients.forEach((recipient, index) => {
       const sanitized = sanitizePhoneForMeta(recipient.phone)
 
       if (guard.enabled && optedOut.has(sanitized)) {
-        results.push({ phone: recipient.phone, status: 'failed', error: 'Skipped: contact opted out' })
-        failedCount++
-        continue
-      }
-      if (aborted) {
-        results.push({ phone: recipient.phone, status: 'failed', error: 'Not sent: stopped by anti-ban protection after a WhatsApp rate/spam signal. Retry later.' })
-        failedCount++
-        continue
+        results[index] = {
+          phone: recipient.phone,
+          status: 'failed',
+          error: 'Skipped: contact opted out',
+        }
+        return
       }
 
       if (!isValidE164(sanitized)) {
-        results.push({
+        results[index] = {
           phone: recipient.phone,
           status: 'failed',
           error: 'Invalid phone number format',
-        })
-        failedCount++
+        }
+        return
+      }
+
+      sendCandidates.push({ recipient, index })
+    })
+
+    if (sendCandidates.length === 0) {
+      return NextResponse.json({
+        success: true,
+        total: recipients.length,
+        sent: 0,
+        failed: results.length,
+        results,
+      })
+    }
+
+    const quotaAdmin = supabaseAdmin()
+    const { data: reservationId, error: reservationError } = await quotaAdmin.rpc(
+      'reserve_broadcast_message_usage',
+      {
+        p_account_id: accountId,
+        p_user_id: userId,
+        p_message_count: sendCandidates.length,
+      },
+    )
+    if (reservationError) {
+      console.error('Failed to reserve broadcast message quota:', reservationError)
+      return NextResponse.json(
+        { error: 'Could not reserve message quota. No messages were sent.' },
+        { status: 503 },
+      )
+    }
+    if (typeof reservationId !== 'string' || reservationId.length === 0) {
+      for (const { recipient, index } of sendCandidates) {
+        results[index] = {
+          phone: recipient.phone,
+          status: 'failed',
+          error: 'Not sent: account status or remaining message quota does not permit this broadcast.',
+        }
+      }
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Account status or remaining message quota does not permit this broadcast. No messages were sent.',
+          total: recipients.length,
+          sent: 0,
+          failed: results.length,
+          results,
+        },
+        { status: 402 },
+      )
+    }
+
+    let aborted = false
+
+    for (const { recipient, index } of sendCandidates) {
+      const sanitized = sanitizePhoneForMeta(recipient.phone)
+
+      if (aborted) {
+        results[index] = {
+          phone: recipient.phone,
+          status: 'failed',
+          error: 'Not sent: stopped by anti-ban protection after a WhatsApp rate/spam signal. Retry later.',
+        }
         continue
       }
 
@@ -261,11 +316,11 @@ export async function POST(request: Request) {
       }
 
       if (sentMessageId) {
-        results.push({
+        results[index] = {
           phone: recipient.phone,
           status: 'sent',
           whatsapp_message_id: sentMessageId,
-        })
+        }
         sentCount++
       } else {
         console.error(
@@ -275,21 +330,43 @@ export async function POST(request: Request) {
         if (guard.enabled && shouldAbortBulk(classifyMetaError(lastError || ''))) {
           aborted = true
         }
-        results.push({
+        results[index] = {
           phone: recipient.phone,
           status: 'failed',
           error: friendlyMetaError(lastError || 'Unknown error'),
-        })
-        failedCount++
+        }
       }
     }
 
+    let quotaAccountingPending = false
+    try {
+      const { data: settled, error: settlementError } = await quotaAdmin.rpc(
+        'settle_broadcast_message_usage',
+        {
+          p_reservation_id: reservationId,
+          p_user_id: userId,
+          p_sent_count: sentCount,
+        },
+      )
+      if (settlementError) {
+        throw settlementError
+      }
+      if (settled !== true) {
+        throw new Error('Broadcast quota reservation was not settled')
+      }
+    } catch (error) {
+      console.error('Failed to settle broadcast message quota reservation:', error)
+      quotaAccountingPending = true
+    }
+
+    const failedCount = results.filter((result) => result.status === 'failed').length
     return NextResponse.json({
       success: true,
       total: recipients.length,
       sent: sentCount,
       failed: failedCount,
       results,
+      quota_accounting_pending: quotaAccountingPending,
     })
   } catch (error) {
     // requireRole throws Unauthorized/Forbidden; toErrorResponse maps

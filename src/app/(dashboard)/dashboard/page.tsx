@@ -1,10 +1,12 @@
 "use client"
 
 import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/hooks/use-auth'
 import { formatCurrency } from '@/lib/currency'
 import {
+  ArrowUpRight,
   MessageSquare,
   UserPlus,
   DollarSign,
@@ -28,6 +30,7 @@ import type {
 
 import { MetricCard } from '@/components/dashboard/metric-card'
 import { SkeletonCard } from '@/components/dashboard/skeleton'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { QuickActions } from '@/components/dashboard/quick-actions'
 import { ConversationsChart } from '@/components/dashboard/conversations-chart'
 import { PipelineDonut } from '@/components/dashboard/pipeline-donut'
@@ -35,14 +38,35 @@ import { ResponseTimeChart } from '@/components/dashboard/response-time-chart'
 import { ActivityFeed } from '@/components/dashboard/activity-feed'
 
 import { useTranslations } from 'next-intl'
+import { fetchWithRetry } from '@/lib/http/fetch-with-retry'
 
 type RangeDays = 7 | 30 | 90
+type BillingStatus =
+  | 'active'
+  | 'trial'
+  | 'pending_review'
+  | 'expired'
+  | 'banned'
+  | 'paused'
+  | 'quota_exceeded'
+
+interface SubscriptionUsage {
+  status: BillingStatus
+  planName: string | null
+  messageLimit: number
+  messagesUsed: number
+  messagesRemaining: number
+  validUntil: string
+}
 
 export default function DashboardPage() {
   const t = useTranslations('Dashboard.page')
   const { defaultCurrency } = useAuth()
   const [metrics, setMetrics] = useState<MetricsBundle | null>(null)
   const [metricsLoading, setMetricsLoading] = useState(true)
+  const [subscriptionUsage, setSubscriptionUsage] = useState<SubscriptionUsage | null>(null)
+  const [subscriptionUsageLoading, setSubscriptionUsageLoading] = useState(true)
+  const [subscriptionUsageFailed, setSubscriptionUsageFailed] = useState(false)
 
   const [range, setRange] = useState<RangeDays>(30)
   // Keep a cache per range so switching tabs doesn't re-fetch what we
@@ -97,6 +121,20 @@ export default function DashboardPage() {
       .then((a) => setActivity(a))
       .catch((err) => console.error('[dashboard] activity failed:', err))
       .finally(() => setActivityLoading(false))
+
+    void fetchWithRetry('/api/billing/status')
+      .then(async (response) => {
+        const body = await response.json()
+        if (!response.ok) {
+          throw new Error(body.error || 'Failed to load subscription usage')
+        }
+        setSubscriptionUsage(body as SubscriptionUsage)
+      })
+      .catch((err) => {
+        console.error('[dashboard] subscription usage failed:', err)
+        setSubscriptionUsageFailed(true)
+      })
+      .finally(() => setSubscriptionUsageLoading(false))
   }, [])
 
   useEffect(() => {
@@ -130,6 +168,21 @@ export default function DashboardPage() {
           {t('description')}
         </p>
       </div>
+
+      {/* Subscription usage */}
+      {subscriptionUsageLoading ? (
+        <Card>
+          <CardContent className="h-32 animate-pulse rounded-xl bg-muted/40" />
+        </Card>
+      ) : subscriptionUsageFailed ? (
+        <Card>
+          <CardContent className="py-5 text-sm text-destructive">
+            {t('subscriptionLoadError')}
+          </CardContent>
+        </Card>
+      ) : subscriptionUsage ? (
+        <SubscriptionUsageCard usage={subscriptionUsage} t={t} />
+      ) : null}
 
       {/* Metric cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -221,6 +274,89 @@ export default function DashboardPage() {
 
       {/* Activity feed */}
       <ActivityFeed items={activity} loading={activityLoading} />
+    </div>
+  )
+}
+
+function SubscriptionUsageCard({
+  usage,
+  t,
+}: {
+  usage: SubscriptionUsage
+  t: ReturnType<typeof useTranslations<'Dashboard.page'>>
+}) {
+  const statusLabels: Record<BillingStatus, string> = {
+    active: t('statusActive'),
+    trial: t('statusTrial'),
+    pending_review: t('statusPendingReview'),
+    expired: t('statusExpired'),
+    banned: t('statusBanned'),
+    paused: t('statusPaused'),
+    quota_exceeded: t('statusQuotaExceeded'),
+  }
+  const percent = usage.messageLimit > 0
+    ? Math.min(100, Math.round((usage.messagesUsed / usage.messageLimit) * 100))
+    : 0
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+        <div>
+          <CardTitle>{t('subscriptionOverview')}</CardTitle>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t('subscriptionDescription')}
+          </p>
+        </div>
+        <Link
+          href="/billing"
+          className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary hover:underline"
+        >
+          {t('managePlan')}
+          <ArrowUpRight className="size-4" aria-hidden="true" />
+        </Link>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-foreground">
+            {usage.planName || t('noPlanAssigned')}
+          </span>
+          <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+            {statusLabels[usage.status]}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <UsageValue label={t('messagesUsed')} value={usage.messagesUsed} />
+          <UsageValue label={t('messagesRemaining')} value={usage.messagesRemaining} />
+          <UsageValue label={t('messageQuota')} value={usage.messageLimit} />
+        </div>
+        <div
+          aria-label={t('messagesUsed')}
+          aria-valuemax={usage.messageLimit}
+          aria-valuemin={0}
+          aria-valuenow={Math.min(usage.messagesUsed, usage.messageLimit)}
+          className="h-2 overflow-hidden rounded-full bg-muted"
+          role="progressbar"
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width]"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {t('validUntil')}: {new Date(usage.validUntil).toLocaleDateString()}
+        </p>
+      </CardContent>
+    </Card>
+  )
+}
+
+function UsageValue({ label, value }: { label: string; value: number }) {
+  return (
+    <div>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+        {value.toLocaleString()}
+      </p>
     </div>
   )
 }

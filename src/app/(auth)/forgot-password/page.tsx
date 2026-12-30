@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -14,26 +14,58 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { MessageSquare, CheckCircle, ArrowLeft } from "lucide-react";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaRef = useRef<TurnstileInstance | null>(null);
   const supabase = createClient();
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+  const [turnstileEnabled, setTurnstileEnabled] = useState(true);
+
+  useEffect(() => {
+    setTurnstileEnabled(window.location.hostname !== "sms.unfairsujon.shop");
+  }, []);
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (turnstileEnabled && turnstileSiteKey && !captchaToken) {
+      setError("Please complete the human verification");
+      return;
+    }
     setLoading(true);
+
+    if (captchaToken) {
+      const captchaResult = await fetch("/api/auth/verify-turnstile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: captchaToken }),
+      });
+      if (!captchaResult.ok) {
+        const payload = await captchaResult.json().catch(() => ({}));
+        setError(payload?.error || "Human verification failed");
+        setLoading(false);
+        captchaRef.current?.reset();
+        setCaptchaToken(null);
+        return;
+      }
+    }
 
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+      ...(captchaToken ? { captchaToken } : {}),
     });
 
     if (error) {
       setError(error.message);
       setLoading(false);
+      captchaRef.current?.reset();
+      setCaptchaToken(null);
       return;
     }
 
@@ -112,9 +144,20 @@ export default function ForgotPasswordPage() {
               />
             </div>
 
+            {turnstileEnabled && turnstileSiteKey && (
+              <Turnstile
+                ref={captchaRef}
+                siteKey={turnstileSiteKey}
+                onSuccess={setCaptchaToken}
+                onExpire={() => setCaptchaToken(null)}
+                onError={() => setCaptchaToken(null)}
+                options={{ theme: "dark", size: "flexible" }}
+              />
+            )}
+
             <Button
               type="submit"
-              disabled={loading}
+              disabled={loading || (turnstileEnabled && !!turnstileSiteKey && !captchaToken)}
               className="mt-2 h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
               {loading ? "Sending..." : "Send reset link"}

@@ -9,6 +9,7 @@ import {
 } from '@/lib/whatsapp/meta-api'
 import type { InteractiveMessagePayload } from '@/lib/whatsapp/interactive'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { getWhatsAppConfigForAccount } from '@/lib/whatsapp/account-config'
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -17,6 +18,7 @@ import {
 } from '@/lib/whatsapp/phone-utils'
 import { supabaseAdmin } from './admin-client'
 import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
+import { sendChannelBotText } from '@/lib/channels/server'
 
 // ------------------------------------------------------------
 // Flows-side Meta sender (interactive variants).
@@ -67,15 +69,37 @@ export async function engineSendText(
   args: SendTextEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
+  const { data: conversation, error: conversationError } = await db
+    .from('conversations')
+    .select('channel')
+    .eq('id', args.conversationId)
+    .eq('account_id', args.accountId)
+    .maybeSingle()
+  if (conversationError) {
+    throw new Error(`conversation lookup failed: ${conversationError.message}`)
+  }
+  if (conversation?.channel && conversation.channel !== 'whatsapp') {
+    const sent = await sendChannelBotText({
+      accountId: args.accountId,
+      conversationId: args.conversationId,
+      text: args.text,
+    })
+    return { whatsapp_message_id: sent.externalMessageId }
+  }
+
   const access = await checkAccountMessagingAccess(db, args.accountId)
   if (!access.allowed) throw new Error(access.message)
 
-  const { data: contact, error: contactErr } = await db
-    .from('contacts')
-    .select('id, phone')
-    .eq('id', args.contactId)
-    .eq('account_id', args.accountId)
-    .maybeSingle()
+  const [contactResult, configResult] = await Promise.all([
+    db
+      .from('contacts')
+      .select('id, phone')
+      .eq('id', args.contactId)
+      .eq('account_id', args.accountId)
+      .maybeSingle(),
+    getWhatsAppConfigForAccount(db, args.accountId, args.conversationId),
+  ])
+  const { data: contact, error: contactErr } = contactResult
   if (contactErr || !contact?.phone) {
     throw new Error('contact not found for this account')
   }
@@ -85,11 +109,7 @@ export async function engineSendText(
     throw new Error(`contact phone invalid: ${contact.phone}`)
   }
 
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', args.accountId)
-    .single()
+  const { data: config, error: configErr } = configResult
   if (configErr || !config) {
     throw new Error('WhatsApp not configured for this account')
   }
@@ -197,11 +217,11 @@ export async function engineSendMedia(
     throw new Error(`contact phone invalid: ${contact.phone}`)
   }
 
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', args.accountId)
-    .single()
+  const { data: config, error: configErr } = await getWhatsAppConfigForAccount(
+    db,
+    args.accountId,
+    args.conversationId,
+  )
   if (configErr || !config) {
     throw new Error('WhatsApp not configured for this account')
   }
@@ -351,11 +371,11 @@ async function sendInteractiveViaMeta(
     throw new Error(`contact phone invalid: ${contact.phone}`)
   }
 
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', input.accountId)
-    .single()
+  const { data: config, error: configErr } = await getWhatsAppConfigForAccount(
+    db,
+    input.accountId,
+    input.conversationId,
+  )
   if (configErr || !config) {
     throw new Error('WhatsApp not configured for this account')
   }

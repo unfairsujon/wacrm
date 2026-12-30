@@ -65,15 +65,21 @@ declare global {
 
 type ConnectionStatus = 'connected' | 'disconnected' | 'unknown';
 type ResetReason = 'token_corrupted' | 'meta_api_error' | null;
+type ConfigSummary = Pick<
+  WhatsAppConfigType,
+  'id' | 'phone_number_id' | 'status' | 'registered_at' | 'last_registration_error' | 'mirror_inbound_media'
+> & {
+  display_phone_number?: string | null;
+  waba_id?: string | null;
+  connected_at?: string | null;
+  subscribed_apps_at?: string | null;
+};
 
 export function WhatsAppConfig() {
   const t = useTranslations('Settings.whatsapp');
   const supabase = createClient();
-  // After multi-user, whatsapp_config is one-row-per-account, not
-  // one-row-per-user. We pull `accountId` straight off the auth
-  // context and key every read off it — so a teammate who just
-  // joined an account sees the inviter's saved config without
-  // having to re-enter anything.
+  // WhatsApp connections belong to the account, so all account
+  // members manage the same list of numbers.
   const {
     user,
     accountId,
@@ -87,7 +93,10 @@ export function WhatsAppConfig() {
   const [testing, setTesting] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [showToken, setShowToken] = useState(false);
-  const [config, setConfig] = useState<WhatsAppConfigType | null>(null);
+  const [config, setConfig] = useState<ConfigSummary | null>(null);
+  const [configs, setConfigs] = useState<ConfigSummary[]>([]);
+  const [selectedConfigId, setSelectedConfigId] = useState<string | null>(null);
+  const [numberLimit, setNumberLimit] = useState(1);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unknown');
   const [resetReason, setResetReason] = useState<ResetReason>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -314,37 +323,39 @@ export function WhatsAppConfig() {
       ? `${window.location.origin}/api/whatsapp/webhook`
       : '';
 
-  const fetchConfig = useCallback(async (acctId: string) => {
+  const fetchConfig = useCallback(async (acctId: string, preferredConfigId?: string | null) => {
     setLoading(true);
     try {
-      // Load form values from Supabase (shows what's in DB).
-      // Switched from `user_id` (which would only match the row's
-      // original author) to `account_id` so every member of the
-      // account sees the same saved configuration. UNIQUE(account_id)
-      // on the table guarantees the .maybeSingle() return type
-      // remains accurate.
-      const { data, error } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', acctId)
-        .maybeSingle();
+      const selectedId =
+        preferredConfigId !== undefined ? preferredConfigId : selectedConfigId;
+      const query = selectedId
+        ? `?config_id=${encodeURIComponent(selectedId)}`
+        : '';
+      const res = await fetch(`/api/whatsapp/config${query}`);
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || 'Failed to load configuration');
 
-      if (error) {
-        console.error('Failed to load config row:', error);
-      }
+      const rows = (payload.configs ?? []) as ConfigSummary[];
+      setConfigs(rows);
+      setNumberLimit(payload.number_limit ?? 1);
+      const chosen =
+        rows.find((row) => row.id === selectedId) ??
+        rows.find((row) => row.id === payload.config?.id) ??
+        rows[0] ??
+        null;
 
-      if (data) {
-        setConfig(data);
-        setPhoneNumberId(data.phone_number_id || '');
-        setWabaId(data.waba_id || '');
+      if (chosen) {
+        setSelectedConfigId(chosen.id);
+        setConfig(chosen);
+        setPhoneNumberId(chosen.phone_number_id || '');
+        setWabaId(chosen.waba_id || '');
         setAccessToken(MASKED_TOKEN);
         setVerifyToken('');
         setPin('');
         setTokenEdited(false);
-        // Undefined on a row read before migration 039 — treat that as
-        // on, matching the webhook's own default.
-        setMirrorMedia(data.mirror_inbound_media !== false);
+        setMirrorMedia(chosen.mirror_inbound_media !== false);
       } else {
+        setSelectedConfigId(null);
         setConfig(null);
         setPhoneNumberId('');
         setWabaId('');
@@ -357,20 +368,21 @@ export function WhatsAppConfig() {
       // Clear any stale probe result when reloading the row.
       setRegistrationProbe(null);
 
-      // Then verify health via the API (decrypts token + pings Meta)
-      if (data) {
+      if (chosen) {
         try {
-          const res = await fetch('/api/whatsapp/config', { method: 'GET' });
-          const payload = await res.json();
+          const healthRes = await fetch(
+            `/api/whatsapp/config?config_id=${encodeURIComponent(chosen.id)}`,
+          );
+          const health = await healthRes.json();
 
-          if (payload.connected) {
+          if (health.connected) {
             setConnectionStatus('connected');
             setResetReason(null);
             setStatusMessage('');
           } else {
             setConnectionStatus('disconnected');
-            setResetReason(payload.needs_reset ? 'token_corrupted' : payload.reason === 'meta_api_error' ? 'meta_api_error' : null);
-            setStatusMessage(payload.message || '');
+            setResetReason(health.needs_reset ? 'token_corrupted' : health.reason === 'meta_api_error' ? 'meta_api_error' : null);
+            setStatusMessage(health.message || '');
           }
         } catch (err) {
           console.error('Health check failed:', err);
@@ -387,7 +399,7 @@ export function WhatsAppConfig() {
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, [selectedConfigId, setMirrorMedia, setRegistrationProbe]);
 
   useEffect(() => {
     // Need both the auth session (`!authLoading`) AND the profile
@@ -404,7 +416,7 @@ export function WhatsAppConfig() {
     if (loadedAccountIdRef.current === accountId) return;
     loadedAccountIdRef.current = accountId;
     fetchConfig(accountId);
-  }, [authLoading, profileLoading, user?.id, accountId, fetchConfig]);
+  }, [authLoading, profileLoading, user, accountId, fetchConfig]);
 
   async function handleToggleMirrorMedia(next: boolean) {
     if (!config || !accountId || savingMirror) return;
@@ -417,7 +429,7 @@ export function WhatsAppConfig() {
       const { error } = await supabase
         .from('whatsapp_config')
         .update({ mirror_inbound_media: next })
-        .eq('account_id', accountId);
+        .eq('id', config.id);
       if (error) throw new Error(error.message);
       setConfig({ ...config, mirror_inbound_media: next });
     } catch (error) {
@@ -457,6 +469,7 @@ export function WhatsAppConfig() {
       // and writing direct to Supabase stores the token in plaintext,
       // which then fails decryption on every subsequent health check.
       const payload: Record<string, unknown> = {
+        ...(config ? { config_id: config.id } : {}),
         phone_number_id: effPhoneNumberId.trim(),
         waba_id: effWabaId.trim() || null,
         verify_token: verifyToken.trim() || null,
@@ -525,7 +538,7 @@ export function WhatsAppConfig() {
         setPin('');
       }
 
-      if (accountId) await fetchConfig(accountId);
+      if (accountId) await fetchConfig(accountId, data.config_id ?? null);
     } catch (err) {
       console.error('Save error:', err);
       toast.error('Failed to save configuration');
@@ -537,7 +550,12 @@ export function WhatsAppConfig() {
   async function handleTestConnection() {
     try {
       setTesting(true);
-      const res = await fetch('/api/whatsapp/config', { method: 'GET' });
+      const res = await fetch(
+        config
+          ? `/api/whatsapp/config?config_id=${encodeURIComponent(config.id)}`
+          : '/api/whatsapp/config',
+        { method: 'GET' },
+      );
       const payload = await res.json();
 
       if (payload.connected) {
@@ -565,12 +583,14 @@ export function WhatsAppConfig() {
   }
 
   async function handleVerifyRegistration() {
+    if (!config) return;
     setVerifyingRegistration(true);
     setRegistrationProbe(null);
     try {
-      const res = await fetch('/api/whatsapp/config/verify-registration', {
-        method: 'GET',
-      });
+      const res = await fetch(
+        `/api/whatsapp/config/verify-registration?config_id=${encodeURIComponent(config?.id ?? '')}`,
+        { method: 'GET' },
+      );
       const data = (await res.json()) as RegistrationProbe;
       setRegistrationProbe(data);
       if (data.live) {
@@ -581,7 +601,7 @@ export function WhatsAppConfig() {
           { duration: 8000 },
         );
       }
-      if (accountId) await fetchConfig(accountId);
+      if (accountId && config) await fetchConfig(accountId, config.id);
     } catch (err) {
       console.error('verify-registration failed:', err);
       toast.error('Could not reach the verification endpoint.');
@@ -597,7 +617,10 @@ export function WhatsAppConfig() {
 
     try {
       setResetting(true);
-      const res = await fetch('/api/whatsapp/config', { method: 'DELETE' });
+      const res = await fetch(
+        `/api/whatsapp/config?config_id=${encodeURIComponent(config?.id ?? '')}`,
+        { method: 'DELETE' },
+      );
       const data = await res.json();
 
       if (!res.ok) {
@@ -606,21 +629,29 @@ export function WhatsAppConfig() {
       }
 
       toast.success('Configuration cleared. You can now re-enter your credentials.');
-      setConfig(null);
-      setPhoneNumberId('');
-      setWabaId('');
-      setAccessToken('');
-      setVerifyToken('');
-      setTokenEdited(false);
-      setConnectionStatus('disconnected');
-      setResetReason(null);
-      setStatusMessage('');
+      if (accountId) await fetchConfig(accountId, null);
     } catch (err) {
       console.error('Reset error:', err);
       toast.error('Failed to reset configuration');
     } finally {
       setResetting(false);
     }
+  }
+
+  function handleAddNumber() {
+    setSelectedConfigId(null);
+    setConfig(null);
+    setPhoneNumberId('');
+    setWabaId('');
+    setAccessToken('');
+    setVerifyToken('');
+    setPin('');
+    setTokenEdited(false);
+    setMirrorMedia(true);
+    setConnectionStatus('unknown');
+    setResetReason(null);
+    setStatusMessage('');
+    setRegistrationProbe(null);
   }
 
   function handleCopyWebhookUrl() {
@@ -653,6 +684,46 @@ export function WhatsAppConfig() {
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
       {/* Main config form */}
       <div className="space-y-6">
+        <Card>
+          <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+            <div>
+              <CardTitle className="text-foreground">WhatsApp numbers</CardTitle>
+              <CardDescription className="text-muted-foreground">
+                {configs.length} of {numberLimit} connections used on your plan
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleAddNumber}
+              disabled={!canEditSettings || configs.length >= numberLimit}
+            >
+              Add number
+            </Button>
+          </CardHeader>
+          {configs.length > 0 && (
+            <CardContent className="flex flex-wrap gap-2">
+              {configs.map((row) => (
+                <Button
+                  type="button"
+                  key={row.id}
+                  variant={selectedConfigId === row.id ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => {
+                    if (accountId) void fetchConfig(accountId, row.id);
+                  }}
+                  className="max-w-full"
+                >
+                  {row.display_phone_number || `ID ${row.phone_number_id}`}
+                  <span className="ml-1 text-xs opacity-70">
+                    {row.registered_at ? '· Live' : '· Setup needed'}
+                  </span>
+                </Button>
+              ))}
+            </CardContent>
+          )}
+        </Card>
+
         {/* Corrupted-token reset banner */}
         {showResetBanner && (
           <Alert className="bg-amber-950/40 border-amber-600/40">

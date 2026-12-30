@@ -1,18 +1,39 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "unfairchart-crm-app",
-  "main": ".open-next/worker.js",
+  "main": "worker.js",
   "compatibility_date": "2026-06-12",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": true,
+  "preview_urls": false,
+  "triggers": {
+    "crons": ["* * * * *"],
+  },
+  "vars": {
+    "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAGsAfB2DHgexvmIw",
+    "NEXT_PUBLIC_SITE_URL": "https://unfairchart-crm-app.unfairsujon.workers.dev",
+    "META_PAGES_INSTAGRAM_CONFIG_ID": "1803009667434110",
+  },
+  "routes": [
+    {
+      "pattern": "unfairchart.online",
+      "zone_name": "unfairchart.online",
+      "custom_domain": true,
+    },
+    {
+      "pattern": "sms.unfairsujon.shop",
+      "zone_name": "unfairsujon.shop",
+      "custom_domain": true,
+    },
+  ],
   "assets": {
     "directory": ".open-next/assets",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
   },
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "unfairchart-crm-app"
-    }
-  ]
+      "service": "unfairchart-crm-app",
+    },
+  ],
 }

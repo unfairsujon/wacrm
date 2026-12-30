@@ -478,6 +478,37 @@ describe("triggerMatches — keyword_match", () => {
     expect(on(automation({ keywords: ["cat"] }), "category")).toBe(true);
   });
 
+  it("can target a keyword automation to one Meta channel and public comments", () => {
+    const a = automation({ keywords: ["price"] });
+    a.trigger_config = {
+      ...a.trigger_config,
+      channel_platform: "instagram",
+      thread_type: "comment",
+    };
+
+    expect(
+      triggerMatches(a, {
+        message_text: "What is the price?",
+        channel_platform: "instagram",
+        thread_type: "comment",
+      }),
+    ).toBe(true);
+    expect(
+      triggerMatches(a, {
+        message_text: "What is the price?",
+        channel_platform: "facebook",
+        thread_type: "comment",
+      }),
+    ).toBe(false);
+    expect(
+      triggerMatches(a, {
+        message_text: "What is the price?",
+        channel_platform: "instagram",
+        thread_type: "message",
+      }),
+    ).toBe(false);
+  });
+
   it("`word` matches only standalone words", () => {
     const a = automation({ keywords: ["k"], match_type: "word" });
     expect(on(a, "thanks")).toBe(false);

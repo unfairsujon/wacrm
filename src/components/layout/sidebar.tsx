@@ -92,8 +92,8 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { href: "/dashboard", labelKey: "dashboard", icon: LayoutDashboard },
   { href: "/inbox", labelKey: "inbox", icon: MessageSquare },
+  { href: "/dashboard", labelKey: "dashboard", icon: LayoutDashboard },
   { href: "/notifications", labelKey: "notifications", icon: Bell },
   { href: "/contacts", labelKey: "contacts", icon: Users },
   { href: "/pipelines", labelKey: "pipelines", icon: GitBranch },
@@ -141,11 +141,11 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
       .catch(() => setCanOpenAdmin(false));
     void fetch("/api/account/entitlements")
       .then(async (response) => {
-        if (!response.ok) return setEntitlements(["shared_inbox", "contacts"]);
+        if (!response.ok) return setEntitlements([]);
         const body = await response.json();
-        setEntitlements(body.features ?? ["shared_inbox", "contacts"]);
+        setEntitlements(Array.isArray(body.features) ? body.features : []);
       })
-      .catch(() => setEntitlements(["shared_inbox", "contacts"]));
+      .catch(() => setEntitlements([]));
   }, []);
   // Only surface the account-name strip when it actually carries
   // information. A solo user's personal account is named after them
@@ -215,7 +215,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         {/* Logo row. On mobile we put a close button here; on desktop the
             close button is hidden since the sidebar is always-visible. */}
         <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-          <Link href="/dashboard" className="flex items-center gap-2.5">
+          <Link href="/inbox" className="flex items-center gap-2.5">
             <img
               src="/logo.jpg"
               alt="UNFAIR CHART"

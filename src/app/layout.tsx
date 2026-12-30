@@ -26,12 +26,38 @@ export const metadata: Metadata = {
     template: "%s — UNFAIR CHART",
   },
   description: "Official CRM & Trading Analytics by UNFAIR CHART.",
+  applicationName: "UNFAIR CHART",
+  manifest: "/manifest.webmanifest",
   robots: {
     index: false,
     follow: false,
   },
   icons: {
-    icon: [{ url: "/logo.jpg" }],
+    icon: [
+      { url: "/logo.jpg", type: "image/jpeg" },
+      {
+        url: "/icons/pwa-192.png",
+        sizes: "192x192",
+        type: "image/png",
+      },
+      {
+        url: "/icons/pwa-512.png",
+        sizes: "512x512",
+        type: "image/png",
+      },
+    ],
+    apple: [
+      {
+        url: "/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
+  appleWebApp: {
+    capable: true,
+    title: "UNFAIR CHART",
+    statusBarStyle: "default",
   },
   formatDetection: {
     email: false,

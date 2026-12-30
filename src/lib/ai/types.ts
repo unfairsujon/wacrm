@@ -1,5 +1,5 @@
 // ============================================================
-// Shared types for the AI reply assistant (bring-your-own-key).
+// Shared types for the AI reply assistant (platform-managed or bring-your-own-key).
 //
 // One small provider-agnostic surface so the inbox draft route and the
 // inbound auto-reply bot both talk to `generateReply` without caring
@@ -16,37 +16,38 @@ export type AiProvider =
   | 'xai'
   | 'openrouter'
   | 'together'
-  | 'custom'
+  | 'custom';
 
 /**
  * Account AI setup, decrypted and ready to use. Produced by
- * `loadAiConfig` — `apiKey` is the plaintext BYO provider key
- * (stored AES-256-GCM-encrypted at rest).
+ * `loadAiConfig` — `apiKey` is a server-side provider key. BYO keys are
+ * stored AES-256-GCM-encrypted at rest; managed keys come from server env.
  */
 export interface AiConfig {
-  provider: AiProvider
-  model: string
-  apiKey: string
+  provider: AiProvider;
+  model: string;
+  apiKey: string;
+  /** True when the provider key is controlled by the platform. */
+  managedByPlatform?: boolean;
   /** Only used by the `custom` provider (any OpenAI-compatible endpoint). */
-  baseUrl?: string | null
-  systemPrompt: string | null
-  isActive: boolean
-  autoReplyEnabled: boolean
-  autoReplyMaxPerConversation: number
+  baseUrl?: string | null;
+  systemPrompt: string | null;
+  isActive: boolean;
+  autoReplyEnabled: boolean;
   /** Where auto-reply hands a conversation off when the model bails: an
    *  agent's `auth.users.id`, or null to leave it unassigned (drop into
    *  the shared queue). */
-  handoffAgentId: string | null
+  handoffAgentId: string | null;
   /** Optional OpenAI-compatible key for embeddings. When set, the
    *  knowledge base is embedded and semantic retrieval turns on; when
    *  null, retrieval falls back to lexical full-text search. */
-  embeddingsApiKey: string | null
+  embeddingsApiKey: string | null;
 }
 
 /** A single conversation turn in the shape both providers accept. */
 export interface ChatMessage {
-  role: 'user' | 'assistant'
-  content: string
+  role: 'user' | 'assistant';
+  content: string;
 }
 
 /**
@@ -55,25 +56,25 @@ export interface ChatMessage {
  * the provider didn't return usage. Logged to `ai_usage_log`.
  */
 export interface AiUsage {
-  promptTokens: number
-  completionTokens: number
-  totalTokens: number
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
 }
 
 /** Raw text + usage a provider adapter returns before handoff parsing. */
 export interface ProviderResult {
-  text: string
-  usage: AiUsage | null
+  text: string;
+  usage: AiUsage | null;
 }
 
 /** Outcome of a generation call. */
 export interface GenerateResult {
   /** The reply text, with any handoff sentinel stripped. */
-  text: string
+  text: string;
   /** True when the model asked to hand off to a human (auto-reply mode). */
-  handoff: boolean
+  handoff: boolean;
   /** Provider token usage for this call, or null when unavailable. */
-  usage: AiUsage | null
+  usage: AiUsage | null;
 }
 
 /**
@@ -82,12 +83,12 @@ export interface GenerateResult {
  * (invalid_key vs rate_limited vs timeout, etc.).
  */
 export class AiError extends Error {
-  readonly code: string
-  readonly status: number
+  readonly code: string;
+  readonly status: number;
   constructor(message: string, opts: { code?: string; status?: number } = {}) {
-    super(message)
-    this.name = 'AiError'
-    this.code = opts.code ?? 'ai_error'
-    this.status = opts.status ?? 502
+    super(message);
+    this.name = 'AiError';
+    this.code = opts.code ?? 'ai_error';
+    this.status = opts.status ?? 502;
   }
 }

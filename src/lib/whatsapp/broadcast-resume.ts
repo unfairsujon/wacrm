@@ -17,6 +17,7 @@
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { getWhatsAppConfigForAccount } from '@/lib/whatsapp/account-config';
 
 import { BroadcastError, type BroadcastPlan } from '@/lib/whatsapp/broadcast-core';
 import { decrypt } from '@/lib/whatsapp/encryption';
@@ -205,11 +206,8 @@ export async function planBroadcastResume(
     );
   }
 
-  const { data: config, error: configError } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', accountId)
-    .single();
+  const { data: config, error: configError } =
+    await getWhatsAppConfigForAccount(db, accountId);
   if (configError || !config) {
     throw new BroadcastError(
       'whatsapp_not_configured',

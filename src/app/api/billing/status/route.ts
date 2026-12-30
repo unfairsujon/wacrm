@@ -18,7 +18,9 @@ export async function GET() {
 
     const { data: account, error: accountErr } = await ctx.supabase
       .from("accounts")
-      .select("trial_ends_at, subscription_active_until")
+      .select(
+        "trial_ends_at, subscription_active_until, current_plan_name, message_quota_limit, messages_used_this_period",
+      )
       .eq("id", ctx.accountId)
       .single();
 
@@ -48,14 +50,25 @@ export async function GET() {
       account,
       hasPendingSubmission,
     });
+    const messageLimit = Math.max(0, account.message_quota_limit ?? 5000);
+    const messagesUsed = Math.max(0, account.messages_used_this_period ?? 0);
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       status: result.status,
       isLocked: result.isLocked,
       trialEndsAt: result.trialEndsAt.toISOString(),
       subscriptionActiveUntil: result.subscriptionActiveUntil?.toISOString() ?? null,
+      validUntil: (
+        result.subscriptionActiveUntil ?? result.trialEndsAt
+      ).toISOString(),
+      planName: account.current_plan_name,
+      messageLimit,
+      messagesUsed,
+      messagesRemaining: Math.max(0, messageLimit - messagesUsed),
       latestSubmission: latestSubmission ?? null,
     });
+    response.headers.set("Cache-Control", "no-store, max-age=0");
+    return response;
   } catch (err) {
     return toErrorResponse(err);
   }

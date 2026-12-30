@@ -36,7 +36,8 @@ clone or fork it to run your own CRM.
 - **AI reply assistant** — bring your own OpenAI or Anthropic key
   (stored encrypted; no per-seat AI fee, your data stays yours).
   One-click AI-drafted replies in the inbox, plus an optional
-  auto-reply bot with a per-conversation cap and clean human handoff.
+  auto-reply bot that waits one minute for a human reply before taking
+  over unanswered chats, with account-level controls and human handoff.
   Add a **knowledge base** (FAQs, policies, product docs) and it
   answers from your own content — hybrid retrieval (Postgres full-text,
   or semantic pgvector when an embeddings key is set).
@@ -87,8 +88,8 @@ cp .env.local.example .env.local   # fill in Supabase + Meta creds
 npm run dev
 ```
 
-Open <http://localhost:3000>. You'll be redirected to `/login` (or
-`/dashboard` if already signed in).
+Open <http://localhost:3000> and sign in; a successful login opens the
+Inbox. Already signed-in users can open `/inbox` directly.
 
 Prefer containers? See [docs/docker.md](./docs/docker.md) for the
 Dockerfile + Docker Compose setup.
@@ -96,10 +97,9 @@ Dockerfile + Docker Compose setup.
 ## Deploy on Cloudflare Workers
 
 This project uses the OpenNext Cloudflare adapter to run Next.js on
-an isolated Worker named `unfairchart-crm-app`, served on its
-`workers.dev` address. The Wrangler config deliberately defines no
-custom domains or routes, and does not change any existing Cloudflare
-Pages project or domain. For a local Workers-runtime preview, configure
+an isolated Worker named `unfairchart-crm-app`, served publicly at
+`https://unfairchart.online`. The custom domain is managed in the
+Cloudflare dashboard. For a local Workers-runtime preview, configure
 the required values from [`.env.local.example`](./.env.local.example) in a local
 `.dev.vars` file, then run:
 
@@ -111,10 +111,24 @@ To deploy from a machine authenticated with Wrangler, run
 `npm run cf:deploy`. For Git-based deployment, connect this repository
 to Cloudflare Workers Builds and use the OpenNext Cloudflare build/deploy
 commands. Add production secrets in Cloudflare—not in Git—including
-`SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`, and `META_APP_SECRET`.
+`SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`, `META_APP_SECRET`, and
+`GEMINI_API_KEY`. The Gemini key is used server-side for Premium and Ultra
+accounts; never put it in `NEXT_PUBLIC_*`, client code, or Git. Rotate any
+key that has been shared in chat or another public channel before adding it
+as a Cloudflare Worker secret.
 Set `PLATFORM_OWNER_EMAIL` to the Supabase login email authorized for
 platform administration. Public Supabase settings (`NEXT_PUBLIC_*`) must
 also be available to the production build.
+
+### Browser and mobile push notifications
+
+Apply `supabase/migrations/056_inbound_push_notifications.sql` before
+deploying. Generate a VAPID key pair with
+`npx web-push generate-vapid-keys`, then configure `VAPID_PUBLIC_KEY`,
+`VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in the Worker environment. Keep
+the private key server-side. Users can opt in from Notifications in the
+CRM; on iPhone/iPad they must first install the web app to the Home Screen
+and allow notifications.
 
 ### Meta / WhatsApp Embedded Signup
 
@@ -122,29 +136,89 @@ The WhatsApp Embedded Signup flow requires a Meta Developer app with
 WhatsApp Product enabled. Configure these values in Cloudflare and the
 Supabase/Meta dashboards:
 
-- Public app URL: `https://unfairchart-crm-app.unfairsujon.workers.dev`
+- Public app URL: `https://unfairchart.online`
 - OAuth redirect / valid callback:
-  `https://unfairchart-crm-app.unfairsujon.workers.dev/auth/callback`
+  `https://unfairchart.online/auth/callback`
+- Add this additional valid OAuth redirect URI for one-click Page connection:
+  `${NEXT_PUBLIC_SITE_URL}/api/channels/meta/callback`
 - WhatsApp webhook:
-  `https://unfairchart-crm-app.unfairsujon.workers.dev/api/whatsapp/webhook`
+  `https://unfairchart.online/api/whatsapp/webhook`
 - Meta app ID: `META_APP_ID` and `NEXT_PUBLIC_META_APP_ID`
 - Embedded Signup configuration ID:
   `NEXT_PUBLIC_META_EMBEDDED_SIGNUP_CONFIG_ID`
+- Facebook Login for Business Page/Instagram configuration ID:
+  `META_PAGES_INSTAGRAM_CONFIG_ID` (configuration `1803009667434110`)
 - App secret: `META_APP_SECRET` (Cloudflare secret only)
 - Graph API version: `META_GRAPH_VERSION=v23.0`
 
 In Meta App Dashboard:
 
 1. Add WhatsApp as a product.
-2. Add the public Worker domain as a valid JavaScript SDK domain.
+2. Add `unfairchart.online` as a valid JavaScript SDK domain.
 3. Add the callback URL as an allowed OAuth redirect URI.
 4. Add Embedded Signup and copy its configuration ID.
-5. Subscribe the app to inbound WhatsApp `messages` and `templates`
+5. Add a separate Facebook Login for Business configuration for Page and
+   Instagram access; do not reuse the WhatsApp Embedded Signup ID.
+   The current configuration ID is `1803009667434110`.
+6. Subscribe the app to inbound WhatsApp `messages` and `templates`
    webhook fields.
-6. Set the webhook callback URL above and use the app's configured
+7. Set the webhook callback URL above and use the app's configured
    webhook verification token.
-7. Complete App Review/business verification for production WhatsApp
+8. Complete App Review/business verification for production WhatsApp
    sending; test numbers and Development Mode will behave differently.
+
+### Shared inbox channels — Messenger, Instagram, Telegram
+
+Apply `supabase/migrations/057_omnichannel_inbox.sql` before deploying the
+channel connections or webhook changes. Account admins can then open
+**Settings → Messaging channels**:
+
+- Facebook Messenger and Instagram: choose **Continue with Facebook**. Meta
+  authorization discovers the Pages the user can access and their linked
+  Instagram professional accounts, then stores each Page token encrypted on
+  the   server. The Meta app needs the corresponding Page messaging and Instagram
+  messaging/comment permissions, plus App Review/Advanced Access for production
+  customer accounts. The current configuration does not include
+  `pages_manage_engagement` or `pages_read_user_content`; Facebook Page comment
+  management is not ready until Meta makes those permissions available and
+  grants the required access. Add
+  `${NEXT_PUBLIC_SITE_URL}/api/channels/meta/callback` to the Meta app's valid
+  OAuth redirect URIs; this is separate from the webhook URL.
+- Manual Page/account ID and token entry remains available as an advanced
+  fallback.
+- Telegram: paste a bot token from BotFather; the app validates the bot and
+  registers a per-connection webhook automatically. Telegram's Bot API cannot
+  sign a personal Telegram account into a CRM by QR code. That requires a
+  separate MTProto user-client integration and highly privileged account
+  session, which is not the bot connection supported here.
+
+Meta connections use the same callback URL as WhatsApp:
+`${NEXT_PUBLIC_SITE_URL}/api/whatsapp/webhook`. Set
+`META_WEBHOOK_VERIFY_TOKEN` and `META_APP_SECRET` as Worker secrets. In Meta
+Developers configure the Page and Instagram webhook objects (message,
+comment/feed fields), grant the corresponding messaging permissions, and
+complete Meta App Review/business verification before connecting real
+customer accounts. The app attempts to subscribe each connected Page or
+Instagram account to its webhook fields; missing app-level webhook setup or
+permissions is reported when connecting.
+
+Channel credentials are encrypted at rest with `ENCRYPTION_KEY` and are
+never returned to the browser. The shared inbox supports text replies. Facebook/Instagram comment replies
+require the corresponding Meta permissions and access; the current Login
+configuration does not yet provide Facebook Page comment access. When account
+AI auto-reply is enabled, new Messenger, Instagram DM, and private Telegram
+text messages use the same
+business profile, knowledge base, language settings, and per-conversation AI
+toggle as WhatsApp; public comments and Telegram groups are not auto-replied
+to. Replies are queued with a short human-response grace period and drained
+immediately rather than waiting for the minute cron. Browser push notifications
+are sent for new inbox messages when VAPID is configured. Deterministic
+text-message automations and text-based flow prompts/collection work on these
+channels as well. Automation triggers can filter Facebook/Instagram events to
+public comments, with an explicit warning that configured comment replies are
+public. WhatsApp templates, interactive messages, flow media nodes, and
+outbound media remain WhatsApp-only. Telegram webhooks require a publicly
+reachable HTTPS deployment URL.
 
 ## 🚀 Deploy on Hostinger (recommended)
 
@@ -166,16 +240,16 @@ Kubernetes cluster.
 
 ### Why Hostinger?
 
-| | |
-|---|---|
-| **One-click Git deploy** | Connect your fork, push to `main`, Hostinger builds and ships it. No SSH, no Docker, no CI to wire up — this repo's own `main` deploys this way. |
-| **Managed Node.js** | Next.js 16 (App Router, server actions, ISR) runs out of the box on [Premium, Business, and Cloud](https://www.hostinger.com/web-apps-hosting?REFERRALCODE=WACRMHOST) shared plans. You don't manage Node versions, processes, or reverse proxies. |
-| **Free SSL + free domain** | Automatic Let's Encrypt on your custom domain (or a free one included with annual plans). HTTPS is on by default — required for the WhatsApp Business webhook. |
-| **Global CDN + LiteSpeed** | Static assets cached at the edge, dynamic routes served from LiteSpeed. Snappy dashboards out of the box, no Cloudflare setup required. |
-| **Env vars + logs in hPanel** | Set `SUPABASE_*`, `WHATSAPP_*`, and `ENCRYPTION_KEY` from the panel — no `.env` on the server. Live application logs in the same UI. |
-| **DDoS protection + daily backups** | Built-in, no add-ons. The webhook endpoint is a public target — having protection at the edge matters. |
-| **Cheaper than a VPS** | Plans start at a few dollars a month — order-of-magnitude less than a comparable managed Node.js host, and you don't pay extra for the database (that's Supabase). |
-| **24/7 human support** | Live chat support in 20+ languages — useful when your CRM is the thing your team relies on to talk to customers. |
+|                                     |                                                                                                                                                                                                                                                    |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **One-click Git deploy**            | Connect your fork, push to `main`, Hostinger builds and ships it. No SSH, no Docker, no CI to wire up — this repo's own `main` deploys this way.                                                                                                   |
+| **Managed Node.js**                 | Next.js 16 (App Router, server actions, ISR) runs out of the box on [Premium, Business, and Cloud](https://www.hostinger.com/web-apps-hosting?REFERRALCODE=WACRMHOST) shared plans. You don't manage Node versions, processes, or reverse proxies. |
+| **Free SSL + free domain**          | Automatic Let's Encrypt on your custom domain (or a free one included with annual plans). HTTPS is on by default — required for the WhatsApp Business webhook.                                                                                     |
+| **Global CDN + LiteSpeed**          | Static assets cached at the edge, dynamic routes served from LiteSpeed. Snappy dashboards out of the box, no Cloudflare setup required.                                                                                                            |
+| **Env vars + logs in hPanel**       | Set `SUPABASE_*`, `WHATSAPP_*`, and `ENCRYPTION_KEY` from the panel — no `.env` on the server. Live application logs in the same UI.                                                                                                               |
+| **DDoS protection + daily backups** | Built-in, no add-ons. The webhook endpoint is a public target — having protection at the edge matters.                                                                                                                                             |
+| **Cheaper than a VPS**              | Plans start at a few dollars a month — order-of-magnitude less than a comparable managed Node.js host, and you don't pay extra for the database (that's Supabase).                                                                                 |
+| **24/7 human support**              | Live chat support in 20+ languages — useful when your CRM is the thing your team relies on to talk to customers.                                                                                                                                   |
 
 ### The 60-second version
 
@@ -200,6 +274,7 @@ API config, and production deploy — lives at
 (source: [ArnasDon/wacrm-site](https://github.com/ArnasDon/wacrm-site)).
 
 Key pages:
+
 - [Getting started](https://wacrm.tech/docs/getting-started)
 - [Supabase setup](https://wacrm.tech/docs/supabase-setup)
 - [WhatsApp setup](https://wacrm.tech/docs/whatsapp-setup)

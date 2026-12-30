@@ -158,6 +158,27 @@ export function validateTriggerForActivation(
   const issues: ValidationIssue[] = []
   const cfg = (triggerConfig ?? {}) as Record<string, unknown>
 
+  if (
+    cfg.channel_platform != null &&
+    cfg.channel_platform !== 'facebook' &&
+    cfg.channel_platform !== 'instagram'
+  ) {
+    issues.push({
+      path: 'trigger.channel_platform',
+      message: 'channel must be "facebook" or "instagram"',
+    })
+  }
+  if (
+    cfg.thread_type != null &&
+    cfg.thread_type !== 'message' &&
+    cfg.thread_type !== 'comment'
+  ) {
+    issues.push({
+      path: 'trigger.thread_type',
+      message: 'event type must be "message" or "comment"',
+    })
+  }
+
   if (triggerType === 'keyword_match') {
     const k = cfg.keywords
     if (!Array.isArray(k) || k.length === 0) {

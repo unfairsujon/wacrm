@@ -9,7 +9,9 @@ export async function GET() {
     const ctx = await getCurrentAccount();
     const entitlements = await getAccountEntitlements(ctx.supabase, ctx.accountId);
     return NextResponse.json({
-      ...entitlements,
+      planSlug: entitlements.planSlug,
+      planName: entitlements.planName,
+      features: entitlements.features,
       catalog: PLAN_FEATURES,
     });
   } catch (err) {

@@ -17,6 +17,7 @@ import type {
   WaitStepConfig,
   CreateDealStepConfig,
   AssignConversationStepConfig,
+  ChannelPlatform,
 } from '@/types'
 import { supabaseAdmin } from './admin-client'
 import { addContactTagIfAbsent } from '@/lib/contacts/tag-write'
@@ -34,6 +35,10 @@ export interface AutomationContext {
   message_text?: string
   /** Conversation the event belongs to, if any. */
   conversation_id?: string
+  /** Source channel for channel-scoped inbound message automations. */
+  channel_platform?: ChannelPlatform
+  /** Distinguishes private messages from public Meta comment threads. */
+  thread_type?: 'message' | 'comment'
   /** Arbitrary variables accumulated during execution. */
   vars?: Record<string, unknown>
   /** The tag id that was added, for tag_added trigger. */
@@ -727,6 +732,20 @@ export function matchesWholeWord(
 }
 
 export function triggerMatches(automation: Automation, ctx: AutomationContext | undefined): boolean {
+  const filters = (automation.trigger_config ?? {}) as Record<string, unknown>
+  if (
+    typeof filters.channel_platform === 'string' &&
+    filters.channel_platform !== ctx?.channel_platform
+  ) {
+    return false
+  }
+  if (
+    typeof filters.thread_type === 'string' &&
+    filters.thread_type !== ctx?.thread_type
+  ) {
+    return false
+  }
+
   if (automation.trigger_type === 'keyword_match') {
     const cfg = automation.trigger_config as KeywordMatchTriggerConfig
     if (!cfg?.keywords || cfg.keywords.length === 0) return false

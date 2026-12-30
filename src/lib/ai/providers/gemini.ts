@@ -20,6 +20,23 @@ interface GeminiResponse {
   promptFeedback?: { blockReason?: string }
 }
 
+export interface GeminiTranscriptionArgs {
+  apiKey: string
+  model: string
+  mimeType: string
+  audio: Uint8Array
+  timeoutMs?: number
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  }
+  return btoa(binary)
+}
+
 /**
  * Google Gemini (generateContent). The key goes in the
  * `x-goog-api-key` header (never the URL, so it can't leak into logs).
@@ -28,6 +45,7 @@ interface GeminiResponse {
  */
 export async function generateGemini(args: ProviderArgs): Promise<ProviderResult> {
   const { apiKey, model, systemPrompt, messages, timeoutMs } = args
+  const maxOutputTokens = args.maxOutputTokens ?? MAX_OUTPUT_TOKENS
 
   const merged = mergeConsecutive(messages)
   while (merged.length > 0 && merged[0].role === 'assistant') merged.shift()
@@ -51,7 +69,7 @@ export async function generateGemini(args: ProviderArgs): Promise<ProviderResult
             role: m.role === 'assistant' ? 'model' : 'user',
             parts: [{ text: m.content }],
           })),
-          generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS },
+          generationConfig: { maxOutputTokens },
         }),
         signal: AbortSignal.timeout(timeoutMs),
       },
@@ -73,6 +91,72 @@ export async function generateGemini(args: ProviderArgs): Promise<ProviderResult
       { code: 'empty_response' },
     )
   }
+  return {
+    text,
+    usage: normalizeUsage({
+      prompt: data?.usageMetadata?.promptTokenCount,
+      completion: data?.usageMetadata?.candidatesTokenCount,
+      total: data?.usageMetadata?.totalTokenCount,
+    }),
+  }
+}
+
+export async function transcribeGeminiAudio(
+  args: GeminiTranscriptionArgs,
+): Promise<ProviderResult> {
+  let res: Response
+  try {
+    res = await fetch(
+      `${GEMINI_BASE}/${encodeURIComponent(args.model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': args.apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: 'Transcribe this audio in Bengali (Bangladesh). Return only the spoken words in Bengali script. Do not translate, summarize, or add explanations.',
+                },
+                {
+                  inlineData: {
+                    mimeType: args.mimeType,
+                    data: bytesToBase64(args.audio),
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: { temperature: 0, maxOutputTokens: 2048 },
+        }),
+        signal: AbortSignal.timeout(args.timeoutMs ?? 45_000),
+      },
+    )
+  } catch (err) {
+    throw toNetworkError(err)
+  }
+
+  if (!res.ok) throw await providerHttpError('Gemini', res)
+
+  const data = (await res.json().catch(() => null)) as GeminiResponse | null
+  const text = data?.candidates?.[0]?.content?.parts
+    ?.map((part) => part.text ?? '')
+    .join('')
+    .trim()
+  if (!text) {
+    const reason = data?.promptFeedback?.blockReason
+    throw new AiError(
+      reason
+        ? `Gemini blocked the audio transcription (${reason}).`
+        : 'Gemini returned an empty transcription.',
+      { code: 'empty_transcription' },
+    )
+  }
+
   return {
     text,
     usage: normalizeUsage({

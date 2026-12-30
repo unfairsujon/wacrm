@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/automations/admin-client'
 import { resumePendingExecution } from '@/lib/automations/engine'
 import type { AutomationContext } from '@/lib/automations/engine'
+import { processDueAiReplies } from '@/lib/ai/reply-queue'
 
 /**
  * Drain due `automation_pending_executions` rows. Meant to be hit
@@ -39,36 +40,48 @@ export async function GET(request: Request) {
     .order('run_at', { ascending: true })
     .limit(50)
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  if (!due || due.length === 0) return NextResponse.json({ processed: 0 })
-
   let processed = 0
-  for (const row of due) {
-    const { data: claim } = await admin
-      .from('automation_pending_executions')
-      .update({ status: 'running' })
-      .eq('id', row.id)
-      .eq('status', 'pending')
-      .select('id')
-      .maybeSingle()
-    if (!claim) continue
+  if (error) {
+    console.error('[automations-cron] pending execution scan failed:', error.message)
+  } else {
+    for (const row of due ?? []) {
+      const { data: claim } = await admin
+        .from('automation_pending_executions')
+        .update({ status: 'running' })
+        .eq('id', row.id)
+        .eq('status', 'pending')
+        .select('id')
+        .maybeSingle()
+      if (!claim) continue
 
-    await resumePendingExecution({
-      id: row.id as string,
-      automation_id: row.automation_id as string,
-      // account_id is NOT NULL on automation_pending_executions
-      // post-017; the engine uses it for tenant-scoped lookups.
-      account_id: row.account_id as string,
-      user_id: row.user_id as string,
-      contact_id: (row.contact_id as string | null) ?? null,
-      log_id: (row.log_id as string | null) ?? null,
-      parent_step_id: (row.parent_step_id as string | null) ?? null,
-      branch: (row.branch as 'yes' | 'no' | null) ?? null,
-      next_step_position: row.next_step_position as number,
-      context: (row.context as AutomationContext) ?? {},
-    })
-    processed++
+      await resumePendingExecution({
+        id: row.id as string,
+        automation_id: row.automation_id as string,
+        // account_id is NOT NULL on automation_pending_executions
+        // post-017; the engine uses it for tenant-scoped lookups.
+        account_id: row.account_id as string,
+        user_id: row.user_id as string,
+        contact_id: (row.contact_id as string | null) ?? null,
+        log_id: (row.log_id as string | null) ?? null,
+        parent_step_id: (row.parent_step_id as string | null) ?? null,
+        branch: (row.branch as 'yes' | 'no' | null) ?? null,
+        next_step_position: row.next_step_position as number,
+        context: (row.context as AutomationContext) ?? {},
+      })
+      processed++
+    }
   }
 
-  return NextResponse.json({ processed })
+  const aiReplies = await processDueAiReplies(admin)
+  if (error) {
+    return NextResponse.json(
+      {
+        error: 'Failed to scan pending automation executions',
+        processed,
+        aiReplies: aiReplies.processed,
+      },
+      { status: 500 }
+    )
+  }
+  return NextResponse.json({ processed, aiReplies: aiReplies.processed })
 }

@@ -21,6 +21,8 @@ export interface GenerateArgs {
   systemPrompt: string
   /** Recent conversation turns, oldest first. */
   messages: ChatMessage[]
+  /** Optional smaller cap for latency-sensitive replies. */
+  maxOutputTokens?: number
 }
 
 /**
@@ -29,7 +31,7 @@ export interface GenerateArgs {
  * of the raw text. Throws `AiError` on any provider/network failure.
  */
 export async function generateReply(args: GenerateArgs): Promise<GenerateResult> {
-  const { config, systemPrompt, messages } = args
+  const { config, systemPrompt, messages, maxOutputTokens } = args
   const timeoutMs = aiRequestTimeoutMs()
   const meta = getProviderMeta(config.provider)
   if (!meta) {
@@ -42,6 +44,7 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
     apiKey: config.apiKey,
     providerLabel: meta.label,
     model: config.model,
+    maxOutputTokens,
     systemPrompt,
     messages,
     timeoutMs,

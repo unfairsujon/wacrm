@@ -408,15 +408,28 @@ async function sendButtonsAndSuspend(
   });
   // Look up our internal message id so we can stash it on the run.
   // Cheap — indexed on `messages.message_id`.
-  const { data: msg } = await db
+  const { data: whatsappMessage, error: whatsappMessageError } = await db
     .from("messages")
     .select("id")
     .eq("message_id", whatsapp_message_id)
     .maybeSingle();
+  if (whatsappMessageError) throw whatsappMessageError;
+  let promptMessage = whatsappMessage;
+  if (!promptMessage) {
+    const { data: channelMessage, error: channelMessageError } = await db
+      .from("messages")
+      .select("id")
+      .eq("external_message_id", whatsapp_message_id)
+      .eq("conversation_id", run.conversation_id)
+      .maybeSingle();
+    if (channelMessageError) throw channelMessageError;
+    promptMessage = channelMessage;
+  }
   await db
     .from("flow_runs")
     .update({
-      last_prompt_message_id: (msg as { id: string } | null)?.id ?? null,
+      last_prompt_message_id:
+        (promptMessage as { id: string } | null)?.id ?? null,
     })
     .eq("id", run.id);
   return { outcome: "advanced", node_key: node.node_key };

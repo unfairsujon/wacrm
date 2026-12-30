@@ -39,13 +39,25 @@ export async function POST(request: Request) {
   try {
     const actor = await requirePlatformRole("admin");
     const body = await request.json();
-    const { id, slug, name, price_bdt, message_limit, days, features, feature_keys, is_active } = body;
+    const {
+      id,
+      slug,
+      name,
+      price_bdt,
+      message_limit,
+      whatsapp_number_limit,
+      days,
+      features,
+      feature_keys,
+      is_active,
+    } = body;
     const allowedSlugs = new Set(["basic", "standard", "premium", "ultra"]);
     if (slug && !allowedSlugs.has(slug)) {
       return NextResponse.json({ error: "Package slug is not supported" }, { status: 400 });
     }
     if (!Number.isInteger(price_bdt) || price_bdt < 0 ||
         !Number.isInteger(message_limit) || message_limit < 1 ||
+        !Number.isInteger(whatsapp_number_limit) || whatsapp_number_limit < 1 ||
         !Number.isInteger(days) || days < 1) {
       return NextResponse.json({ error: "Invalid package pricing or limits" }, { status: 400 });
     }
@@ -64,6 +76,7 @@ export async function POST(request: Request) {
           slug,
           price_bdt,
           message_limit,
+          whatsapp_number_limit,
           days,
           features: features.map((item: string) => item.trim()).filter(Boolean),
           feature_keys: Array.isArray(feature_keys)
@@ -81,7 +94,14 @@ export async function POST(request: Request) {
         action: "subscription_plan_updated",
         targetType: "subscription_plan",
         targetId: id,
-        metadata: { name, price_bdt, message_limit, days, is_active },
+        metadata: {
+          name,
+          price_bdt,
+          message_limit,
+          whatsapp_number_limit,
+          days,
+          is_active,
+        },
       });
       return NextResponse.json({ plan: data });
     } else {

@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
       const safeNext =
         next?.startsWith("/") && !next.startsWith("//")
           ? next
-          : "/dashboard";
+          : "/inbox";
       return NextResponse.redirect(new URL(safeNext, request.nextUrl.origin));
     }
   }

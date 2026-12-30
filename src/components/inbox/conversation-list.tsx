@@ -4,11 +4,16 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   CONVERSATION_SELECT,
+  countInboxConversations,
+  getContactDisplayName,
+  getContactPhoneLabel,
+  type InboxFilter,
   matchesContactFilters,
   normalizeConversations,
 } from "@/lib/inbox/conversations";
+import { ContactAvatar } from "@/components/inbox/contact-avatar";
 import { cn } from "@/lib/utils";
-import type { Conversation, ConversationStatus, Tag } from "@/types";
+import type { Conversation, ConversationChannel, Tag } from "@/types";
 import { Search, ChevronDown, X } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslations } from "next-intl";
@@ -36,16 +41,6 @@ interface ConversationListProps {
   resyncToken?: number;
 }
 
-const STATUS_COLORS: Record<ConversationStatus, string> = {
-  open: "bg-primary",
-  pending: "bg-amber-500",
-  closed: "bg-muted-foreground",
-};
-
-
-
-type InboxFilter = ConversationStatus | "all" | "unread";
-
 export function ConversationList({
   activeConversationId,
   onSelect,
@@ -54,7 +49,7 @@ export function ConversationList({
   resyncToken = 0,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
-  
+
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterAll"), value: "all" },
     { label: t("filterUnread"), value: "unread" },
@@ -65,6 +60,7 @@ export function ConversationList({
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
+  const [channelFilter, setChannelFilter] = useState<"all" | ConversationChannel>("all");
   const [loading, setLoading] = useState(true);
   // Contact-based filters (issue #272). Tags use OR logic (a conversation
   // matches if its contact carries any selected tag), consistent with
@@ -72,6 +68,10 @@ export function ConversationList({
   const [tags, setTags] = useState<Tag[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
+  const filterCounts = useMemo(
+    () => countInboxConversations(conversations),
+    [conversations],
+  );
 
   // Keep the latest callback in a ref so the fetch effect below can
   // have a stable, empty-dep identity. Previously the fetch useCallback
@@ -166,6 +166,11 @@ export function ConversationList({
     } else if (filter !== "all") {
       result = result.filter((c) => c.status === filter);
     }
+    if (channelFilter !== "all") {
+      result = result.filter(
+        (conversation) => (conversation.channel ?? "whatsapp") === channelFilter,
+      );
+    }
 
     // Contact-based filters (tags via OR logic, exact company match).
     if (selectedTagIds.length > 0 || selectedCompany !== null) {
@@ -180,15 +185,21 @@ export function ConversationList({
     if (search.trim()) {
       const q = search.toLowerCase();
       result = result.filter((c) => {
-        const name = c.contact?.name?.toLowerCase() ?? "";
         const phone = c.contact?.phone?.toLowerCase() ?? "";
+        const phoneLabel = getContactPhoneLabel(c.contact, "").toLowerCase();
+        const name = getContactDisplayName(c.contact, "").toLowerCase();
         const lastMsg = c.last_message_text?.toLowerCase() ?? "";
-        return name.includes(q) || phone.includes(q) || lastMsg.includes(q);
+        return (
+          phone.includes(q) ||
+          phoneLabel.includes(q) ||
+          name.includes(q) ||
+          lastMsg.includes(q)
+        );
       });
     }
 
     return result;
-  }, [conversations, filter, search, selectedTagIds, selectedCompany]);
+  }, [conversations, filter, channelFilter, search, selectedTagIds, selectedCompany]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -217,8 +228,6 @@ export function ConversationList({
     [onSelect]
   );
 
-  const activeFilter = FILTER_OPTIONS.find((o) => o.value === filter);
-
   return (
     // w-full on mobile so the list occupies the whole viewport when it's
     // the single pane showing; fixed 320px on desktop where it shares the
@@ -236,32 +245,33 @@ export function ConversationList({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
-          <DropdownMenu>
-            <DropdownMenuTrigger className="inline-flex items-center justify-center h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground rounded-md hover:bg-muted">
-                {activeFilter?.label ?? t("filterAll")}
-                <ChevronDown className="h-3 w-3" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              className="border-border bg-popover"
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("filterLabel")}>
+          {FILTER_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              aria-pressed={filter === opt.value}
+              onClick={() => setFilter(opt.value)}
+              className={cn(
+                "inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium transition-colors",
+                filter === opt.value
+                  ? "bg-primary/10 text-primary ring-1 ring-inset ring-primary/20"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              )}
             >
-              {FILTER_OPTIONS.map((opt) => (
-                <DropdownMenuItem
-                  key={opt.value}
-                  onClick={() => setFilter(opt.value)}
-                  className={cn(
-                    "text-sm",
-                    filter === opt.value
-                      ? "text-primary"
-                      : "text-popover-foreground"
-                  )}
-                >
-                  {opt.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+              {opt.label}
+              <span
+                className={cn(
+                  "ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold",
+                  filter === opt.value
+                    ? "bg-primary/15 text-primary"
+                    : "bg-muted text-muted-foreground",
+                )}
+              >
+                {filterCounts[opt.value]}
+              </span>
+            </button>
+          ))}
 
           {tags.length > 0 && (
             <DropdownMenu>
@@ -352,6 +362,29 @@ export function ConversationList({
           )}
         </div>
 
+        <div
+          className="flex gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="group"
+          aria-label={t("channelFilterLabel")}
+        >
+          {(["all", "whatsapp", "facebook", "instagram", "telegram"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={channelFilter === value}
+              onClick={() => setChannelFilter(value)}
+              className={cn(
+                "inline-flex h-6 shrink-0 items-center rounded-full px-2 text-[10px] font-medium transition-colors",
+                channelFilter === value
+                  ? "bg-primary/10 text-primary ring-1 ring-inset ring-primary/20"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {t(value === "all" ? "allChannels" : `channel.${value}`)}
+            </button>
+          ))}
+        </div>
+
         {hasContactFilters && (
           <div className="flex flex-wrap items-center gap-1">
             {selectedTagIds.map((id) => {
@@ -437,8 +470,7 @@ function ConversationItem({
   t,
 }: ConversationItemProps) {
   const contact = conversation.contact;
-  const displayName = contact?.name || contact?.phone || t("unknown");
-  const initials = displayName.charAt(0).toUpperCase();
+  const displayName = getContactDisplayName(contact, t("unknown"));
 
   const handleClick = useCallback(() => {
     onSelect(conversation);
@@ -458,18 +490,11 @@ function ConversationItem({
         isActive && "border-l-2 border-primary bg-muted/70"
       )}
     >
-      {/* Avatar */}
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
-        {contact?.avatar_url ? (
-          <img
-            src={contact.avatar_url}
-            alt={displayName}
-            className="h-10 w-10 rounded-full object-cover"
-          />
-        ) : (
-          initials
-        )}
-      </div>
+      <ContactAvatar
+        contact={contact}
+        fallback={t("unknown")}
+        className="h-10 w-10"
+      />
 
       {/* Content */}
       <div className="min-w-0 flex-1">
@@ -478,6 +503,16 @@ function ConversationItem({
             {displayName}
           </span>
           <span className="shrink-0 text-[10px] text-muted-foreground">{timeAgo}</span>
+        </div>
+        <div className="mt-1 flex items-center gap-1.5">
+          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9px] leading-none text-muted-foreground">
+            {t(`channel.${conversation.channel ?? "whatsapp"}`)}
+          </span>
+          {conversation.thread_type === "comment" ? (
+            <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] leading-none text-primary">
+              {t("commentThread")}
+            </span>
+          ) : null}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="truncate text-xs text-muted-foreground">
@@ -489,13 +524,13 @@ function ConversationItem({
                 {conversation.unread_count}
               </span>
             )}
-            <span
-              className={cn(
-                "h-2 w-2 rounded-full",
-                STATUS_COLORS[conversation.status]
-              )}
-              title={conversation.status}
-            />
+            {conversation.unread_count > 0 && (
+              <span
+                className="h-2 w-2 rounded-full bg-primary"
+                title={t("filterUnread")}
+                aria-label={t("filterUnread")}
+              />
+            )}
           </div>
         </div>
       </div>

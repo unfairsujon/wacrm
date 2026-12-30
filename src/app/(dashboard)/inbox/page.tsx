@@ -8,7 +8,12 @@ import {
   CONVERSATION_SELECT,
   normalizeConversation,
 } from "@/lib/inbox/conversations";
-import type { Conversation, Message, Contact, ConversationStatus } from "@/types";
+import type {
+  Conversation,
+  Message,
+  Contact,
+  ConversationStatus,
+} from "@/types";
 import { useRealtime } from "@/hooks/use-realtime";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { MessageThread } from "@/components/inbox/message-thread";
@@ -49,7 +54,7 @@ function InboxPageInner() {
   const [activeContact, setActiveContact] = useState<Contact | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [whatsappConnected, setWhatsappConnected] = useState<boolean | null>(
-    null
+    null,
   );
   /**
    * Bumped whenever we want children (ConversationList, MessageThread)
@@ -183,12 +188,8 @@ function InboxPageInner() {
 
       if (!user) return;
 
-      // whatsapp_config is one-row-per-account post-multi-user, so
-      // the previous `.eq('user_id', user.id)` would miss the row
-      // for any teammate who didn't personally save the config —
-      // the "WhatsApp not connected" banner would show in the
-      // shared inbox even though the admin had it configured.
-      // Resolve account_id via the profile and query by that.
+      // Connections are account-scoped, so resolve account_id via the
+      // profile and use the oldest connection for the status indicator.
       const { data: profile } = await supabase
         .from("profiles")
         .select("account_id")
@@ -204,6 +205,8 @@ function InboxPageInner() {
         .from("whatsapp_config")
         .select("status")
         .eq("account_id", accountId)
+        .order("created_at", { ascending: true })
+        .limit(1)
         .maybeSingle();
 
       setWhatsappConnected(data?.status === "connected");
@@ -228,7 +231,7 @@ function InboxPageInner() {
             if (prev.some((m) => m.id === newMsg.id)) return prev;
             // Replace optimistic message if it exists
             const withoutOptimistic = prev.filter(
-              (m) => !m.id.startsWith("temp-")
+              (m) => !m.id.startsWith("temp-"),
             );
             return [...withoutOptimistic, newMsg];
           });
@@ -268,11 +271,11 @@ function InboxPageInner() {
       if (event.eventType === "UPDATE") {
         // Update message status
         setMessages((prev) =>
-          prev.map((m) => (m.id === newMsg.id ? { ...m, ...newMsg } : m))
+          prev.map((m) => (m.id === newMsg.id ? { ...m, ...newMsg } : m)),
         );
       }
     },
-    [activeConversation, hydrateConversation]
+    [activeConversation, hydrateConversation],
   );
 
   // Handle realtime conversation events
@@ -328,13 +331,11 @@ function InboxPageInner() {
 
         // Update active conversation if it changed
         if (activeConversation && conv.id === activeConversation.id) {
-          setActiveConversation((prev) =>
-            prev ? { ...prev, ...conv } : prev
-          );
+          setActiveConversation((prev) => (prev ? { ...prev, ...conv } : prev));
         }
       }
     },
-    [activeConversation, hydrateConversation]
+    [activeConversation, hydrateConversation],
   );
 
   // Subscribe to realtime. The `isConnected` flag below feeds the
@@ -443,7 +444,7 @@ function InboxPageInner() {
         }
       }
     },
-    [deepLinkConvId, activeConversation?.id]
+    [deepLinkConvId, activeConversation?.id],
   );
 
   const handleSelectConversation = useCallback(
@@ -485,7 +486,7 @@ function InboxPageInner() {
       // replace() to avoid polluting browser history with every click.
       router.replace(`/inbox?c=${conv.id}`, { scroll: false });
     },
-    [activeConversation?.id, router]
+    [activeConversation?.id, router],
   );
 
   // Mobile "back" — deselect the conversation so the list pane comes
@@ -501,6 +502,29 @@ function InboxPageInner() {
     router.replace("/inbox", { scroll: false });
   }, [router]);
 
+  const handleContactAvatarChange = useCallback(
+    (contactId: string, avatarUrl: string | null) => {
+      setActiveContact((prev) =>
+        prev?.id === contactId
+          ? { ...prev, avatar_url: avatarUrl ?? undefined }
+          : prev,
+      );
+      setConversations((prev) =>
+        prev.map((conversation) =>
+          conversation.contact?.id === contactId
+            ? {
+                ...conversation,
+                contact: {
+                  ...conversation.contact,
+                  avatar_url: avatarUrl ?? undefined,
+                },
+              }
+            : conversation,
+        ),
+      );
+    },
+    [],
+  );
 
   const handleMessagesLoaded = useCallback((loaded: Message[]) => {
     setMessages(loaded);
@@ -516,22 +540,22 @@ function InboxPageInner() {
   const handleUpdateMessage = useCallback(
     (id: string, updates: Partial<Message>) => {
       setMessages((prev) =>
-        prev.map((m) => (m.id === id ? { ...m, ...updates } : m))
+        prev.map((m) => (m.id === id ? { ...m, ...updates } : m)),
       );
     },
-    []
+    [],
   );
 
   const handleStatusChange = useCallback(
     (conversationId: string, status: ConversationStatus) => {
       setConversations((prev) =>
-        prev.map((c) => (c.id === conversationId ? { ...c, status } : c))
+        prev.map((c) => (c.id === conversationId ? { ...c, status } : c)),
       );
       if (activeConversation?.id === conversationId) {
         setActiveConversation((prev) => (prev ? { ...prev, status } : prev));
       }
     },
-    [activeConversation]
+    [activeConversation],
   );
 
   const handleAssignChange = useCallback(
@@ -540,18 +564,36 @@ function InboxPageInner() {
         prev.map((c) =>
           c.id === conversationId
             ? { ...c, assigned_agent_id: assignedAgentId ?? undefined }
-            : c
-        )
+            : c,
+        ),
       );
       if (activeConversation?.id === conversationId) {
         setActiveConversation((prev) =>
           prev
             ? { ...prev, assigned_agent_id: assignedAgentId ?? undefined }
-            : prev
+            : prev,
         );
       }
     },
-    [activeConversation]
+    [activeConversation],
+  );
+
+  const handleAiReplyDisabledChange = useCallback(
+    (conversationId: string, disabled: boolean) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId
+            ? { ...c, ai_autoreply_disabled: disabled }
+            : c,
+        ),
+      );
+      if (activeConversation?.id === conversationId) {
+        setActiveConversation((prev) =>
+          prev ? { ...prev, ai_autoreply_disabled: disabled } : prev,
+        );
+      }
+    },
+    [activeConversation],
   );
 
   // On mobile (<lg) we show a SINGLE pane — either the list or the
@@ -562,15 +604,13 @@ function InboxPageInner() {
   const hasActiveConv = !!activeConversation;
 
   return (
-    <div className="-m-4 flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden sm:-m-6">
+    <div className="-m-4 flex h-[calc(100vh-3.5rem)] supports-[height:100dvh]:h-[calc(100dvh-3.5rem)] flex-col overflow-hidden sm:-m-6">
       {/* WhatsApp connection banner — in the flex column, not absolute,
           so it pushes the panels down instead of overlapping them. */}
       {whatsappConnected === false && (
         <div className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
           <WifiOff className="h-4 w-4 text-amber-400" />
-          <p className="text-xs text-amber-400">
-            {t("whatsappNotConnected")}
-          </p>
+          <p className="text-xs text-amber-400">{t("whatsappNotConnected")}</p>
         </div>
       )}
 
@@ -618,6 +658,7 @@ function InboxPageInner() {
             onUpdateMessage={handleUpdateMessage}
             onStatusChange={handleStatusChange}
             onAssignChange={handleAssignChange}
+            onAiReplyDisabledChange={handleAiReplyDisabledChange}
             onBack={handleCloseConversation}
             resyncToken={resyncToken}
             onRefresh={handleManualRefresh}
@@ -632,7 +673,10 @@ function InboxPageInner() {
             toggle — which is itself desktop-only — never affects it. */}
         {contactPanelOpen && (
           <div className="hidden lg:block">
-            <ContactSidebar contact={activeContact} />
+            <ContactSidebar
+              contact={activeContact}
+              onAvatarChange={handleContactAvatarChange}
+            />
           </div>
         )}
       </div>

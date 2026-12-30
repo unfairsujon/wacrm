@@ -156,11 +156,24 @@ export interface ContactNote {
 }
 
 export type ConversationStatus = 'open' | 'pending' | 'closed';
+export type ConversationChannel =
+  | 'whatsapp'
+  | 'facebook'
+  | 'instagram'
+  | 'telegram';
+export type ConversationThreadType = 'message' | 'comment';
 
 export interface Conversation {
   id: string;
   user_id: string;
   contact_id: string;
+  channel?: ConversationChannel;
+  channel_connection_id?: string | null;
+  external_peer_id?: string | null;
+  external_thread_id?: string | null;
+  thread_type?: ConversationThreadType;
+  channel_context?: Record<string, unknown>;
+  whatsapp_phone_number_id?: string | null;
   status: ConversationStatus;
   assigned_agent_id?: string;
   last_message_text?: string;
@@ -172,9 +185,10 @@ export interface Conversation {
   /**
    * AI auto-reply state for this thread (migration 029 + 033):
    *  - `ai_autoreply_disabled` — the bot is paused here (a human took
-   *    over, or the model handed off). Sticky until re-enabled.
-   *  - `ai_reply_count` — how many times the bot has auto-replied,
-   *    checked against the account's per-conversation cap.
+   *    over, or the model handed off); delayed AI may resume it after
+   *    one minute without a human reply when account auto-reply is on.
+   *  - `ai_reply_count` — a legacy historical counter; no longer used
+   *    to limit auto-replies.
    *  - `ai_handoff_summary` — short internal note the bot wrote when it
    *    handed off, shown to whoever takes the thread over.
    */
@@ -187,7 +201,7 @@ export interface Conversation {
 // Notifications (migration 027)
 // ============================================================
 
-export type NotificationType = 'conversation_assigned';
+export type NotificationType = 'conversation_assigned' | 'new_message';
 
 export interface Notification {
   id: string;
@@ -197,6 +211,7 @@ export interface Notification {
   type: NotificationType;
   conversation_id?: string;
   contact_id?: string;
+  message_id?: string;
   /** Who triggered it. Null when an automation/system assigned it. */
   actor_user_id?: string;
   title: string;
@@ -234,6 +249,7 @@ export interface Message {
   media_type?: string | null;
   template_name?: string;
   message_id?: string;
+  external_message_id?: string | null;
   status: MessageStatus;
   created_at: string;
   reply_to_message_id?: string;
@@ -258,6 +274,20 @@ export interface Message {
    * badge in the inbox. Migration 033.
    */
   ai_generated?: boolean;
+}
+
+export type ChannelPlatform = Exclude<ConversationChannel, 'whatsapp'>;
+
+export interface ChannelConnection {
+  id: string;
+  account_id: string;
+  platform: ChannelPlatform;
+  external_account_id: string;
+  display_name: string;
+  status: 'connected' | 'disconnected';
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
 }
 
 export type ReactionActor = 'customer' | 'agent';

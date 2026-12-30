@@ -19,6 +19,7 @@ import {
   type BillingPlanId,
   type PaymentMethod,
 } from "@/lib/billing/plans";
+import { fetchWithRetry } from "@/lib/http/fetch-with-retry";
 
 interface CatalogPlan {
   id: string;
@@ -26,6 +27,7 @@ interface CatalogPlan {
   name: string;
   priceBdt: number;
   messageLimit: number;
+  whatsappNumberLimit: number;
   days: number;
   features: string[];
 }
@@ -69,13 +71,18 @@ export default function BillingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      const res = await fetch("/api/billing/status");
-      const catalogRes = await fetch("/api/billing/catalog");
+      const [res, catalogRes] = await Promise.all([
+        fetchWithRetry("/api/billing/status"),
+        fetchWithRetry("/api/billing/catalog"),
+      ]);
       if (res.ok) setData(await res.json());
+      else setLoadError("Subscription details could not be loaded.");
       if (catalogRes.ok) {
         const nextCatalog = await catalogRes.json() as CatalogResponse;
         setCatalog(nextCatalog);
@@ -89,7 +96,11 @@ export default function BillingPage() {
             ? current
             : nextCatalog.paymentMethods[0] ?? "bkash",
         );
+      } else {
+        setLoadError("Subscription details could not be loaded.");
       }
+    } catch {
+      setLoadError("Subscription details could not be loaded.");
     } finally {
       setLoading(false);
     }
@@ -140,6 +151,22 @@ export default function BillingPage() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background px-4">
         <p className="text-sm text-muted-foreground">Loading…</p>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background px-4">
+        <Card className="w-full max-w-md">
+          <CardContent className="flex flex-col items-center gap-4 py-6 text-center">
+            <ShieldAlert className="h-8 w-8 text-destructive" />
+            <p className="text-sm text-foreground">{loadError}</p>
+            <Button type="button" onClick={() => void load()}>
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -261,6 +288,9 @@ export default function BillingPage() {
                       </span>
                       <span className="text-xs text-muted-foreground">
                         {p.messageLimit.toLocaleString()} messages / {p.days} days
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {p.whatsappNumberLimit} WhatsApp number{p.whatsappNumberLimit === 1 ? "" : "s"}
                       </span>
                       {p.features.length > 0 && (
                         <ul className="mt-1 space-y-1 text-xs text-muted-foreground">

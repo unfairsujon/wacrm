@@ -4,8 +4,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const h = vi.hoisted(() => ({
   runAutomationsForTrigger: vi.fn(),
   dispatchInboundToFlows: vi.fn(),
-  dispatchInboundToAiReply: vi.fn(),
+  enqueueDelayedAiReply: vi.fn(),
+  processDueAiRepliesAfterGrace: vi.fn(),
   dispatchWebhookEvent: vi.fn(),
+  findChannelConnections: vi.fn(),
+  persistChannelInboundEvent: vi.fn(),
+  dispatchPersistedChannelInbound: vi.fn(),
+  sendInboundMessagePushes: vi.fn(),
   state: {
     // Result the message upsert's .select() resolves to. A genuine insert
     // returns the row; a replayed delivery conflicts and returns [].
@@ -195,9 +200,20 @@ vi.mock('@/lib/automations/engine', () => ({
 vi.mock('@/lib/flows/engine', () => ({
   dispatchInboundToFlows: h.dispatchInboundToFlows,
 }))
-vi.mock('@/lib/ai/auto-reply', () => ({
-  dispatchInboundToAiReply: h.dispatchInboundToAiReply,
+vi.mock('@/lib/ai/reply-queue', () => ({
+  enqueueDelayedAiReply: h.enqueueDelayedAiReply,
+  processDueAiRepliesAfterGrace: h.processDueAiRepliesAfterGrace,
 }))
+vi.mock('@/lib/channels/server', () => ({
+  findChannelConnections: h.findChannelConnections,
+  persistChannelInboundEvent: h.persistChannelInboundEvent,
+}));
+vi.mock('@/lib/channels/dispatch', () => ({
+  dispatchPersistedChannelInbound: h.dispatchPersistedChannelInbound,
+}));
+vi.mock('@/lib/notifications/push', () => ({
+  sendInboundMessagePushes: h.sendInboundMessagePushes,
+}));
 vi.mock('@/lib/webhooks/deliver', () => ({
   dispatchWebhookEvent: h.dispatchWebhookEvent,
 }))
@@ -270,8 +286,23 @@ beforeEach(() => {
     contentType: 'image/jpeg',
   })
   h.dispatchInboundToFlows.mockResolvedValue({ consumed: false })
-  h.dispatchInboundToAiReply.mockResolvedValue(undefined)
+  h.enqueueDelayedAiReply.mockResolvedValue(true)
+  h.processDueAiRepliesAfterGrace.mockResolvedValue({ processed: 1 })
   h.dispatchWebhookEvent.mockResolvedValue(undefined)
+  h.findChannelConnections.mockResolvedValue([
+    { id: 'channel-1', account_id: 'acc-1', user_id: 'user-1' },
+  ])
+  h.persistChannelInboundEvent.mockResolvedValue({
+    conversationId: 'conv-social',
+    contactId: 'contact-social',
+    messageId: 'message-social',
+    createdAt: '2023-11-14T22:13:20.000Z',
+    isNew: true,
+  })
+  h.dispatchPersistedChannelInbound.mockResolvedValue(
+    '2023-11-14T22:13:20.000Z',
+  )
+  h.sendInboundMessagePushes.mockResolvedValue(undefined)
   h.runAutomationsForTrigger.mockImplementation(() => {
     h.state.automationStarted++
     return new Promise<void>((resolve) => {
@@ -311,7 +342,7 @@ describe('inbound webhook: idempotent insert (#367)', () => {
     expect(h.state.rpcCalls).toHaveLength(0)
     expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
     expect(h.runAutomationsForTrigger).not.toHaveBeenCalled()
-    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    expect(h.enqueueDelayedAiReply).not.toHaveBeenCalled()
     expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
   })
 })
@@ -373,7 +404,7 @@ describe('inbound webhook: template quick-reply buttons (#478)', () => {
     expect(triggers).toContain('interactive_reply')
     // The AI auto-reply must stay out of it — a button tap is not a
     // free-text question.
-    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    expect(h.enqueueDelayedAiReply).not.toHaveBeenCalled()
   })
 
   it('falls back to the label when the template button carries no payload', async () => {
@@ -527,7 +558,19 @@ describe('inbound webhook: inbound media is mirrored (#466)', () => {
   })
 })
 
-describe('inbound webhook: after() awaits automations (#368)', () => {
+describe('inbound webhook: after() awaits automations and AI enqueue (#368)', () => {
+  it('queues the persisted text inbound and drains it after the short grace period', async () => {
+    await runWebhook()
+
+    expect(h.enqueueDelayedAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inboundMessageId: 'msg-1',
+        inboundCreatedAt: '2023-11-14T22:13:20.000Z',
+      }),
+    )
+    expect(h.processDueAiRepliesAfterGrace).toHaveBeenCalledOnce()
+  })
+
   it('every triggered automation settles before the after() callback resolves', async () => {
     await runWebhook()
 
@@ -535,6 +578,101 @@ describe('inbound webhook: after() awaits automations (#368)', () => {
     expect(h.state.automationStarted).toBe(3)
     // If the dispatches were fire-and-forget, completed would still be 0
     // here — the callback would have resolved before the timers fired.
+    expect(h.state.automationCompleted).toBe(3)
+  })
+
+  describe('inbound webhook: omnichannel messages', () => {
+    async function runMetaWebhook(body: unknown) {
+      await POST(
+        new Request('https://example.test/api/whatsapp/webhook', {
+          method: 'POST',
+          headers: { 'x-hub-signature-256': 'signature' },
+          body: JSON.stringify(body),
+        }),
+      )
+      for (const callback of h.state.afterCallbacks) await callback()
+    }
+
+    it('dispatches direct Messenger messages to channel handlers', async () => {
+      await runMetaWebhook({
+        object: 'page',
+        entry: [
+          {
+            id: 'page-1',
+            messaging: [
+              {
+                sender: { id: 'customer-1' },
+                timestamp: 1_700_000_000_000,
+                message: { mid: 'mid-1', text: 'Hello' },
+              },
+            ],
+          },
+        ],
+      })
+
+      expect(h.persistChannelInboundEvent).toHaveBeenCalledOnce()
+      expect(h.dispatchPersistedChannelInbound).toHaveBeenCalledWith({
+        connection: { id: 'channel-1', account_id: 'acc-1', user_id: 'user-1' },
+        event: expect.objectContaining({
+          platform: 'facebook',
+          externalMessageId: 'mid-1',
+          text: 'Hello',
+        }),
+        persisted: {
+          conversationId: 'conv-social',
+          contactId: 'contact-social',
+          messageId: 'message-social',
+          createdAt: '2023-11-14T22:13:20.000Z',
+          isNew: true,
+        },
+      })
+      expect(h.processDueAiRepliesAfterGrace).toHaveBeenCalledOnce()
+    })
+
+    it('does not auto-reply to public comments', async () => {
+      h.dispatchPersistedChannelInbound.mockResolvedValueOnce(null)
+      await runMetaWebhook({
+        object: 'instagram',
+        entry: [
+          {
+            id: 'ig-1',
+            changes: [
+              {
+                field: 'comments',
+                value: {
+                  id: 'comment-1',
+                  from: { id: 'customer-1' },
+                  text: 'Nice!',
+                },
+              },
+            ],
+          },
+        ],
+      })
+
+      expect(h.persistChannelInboundEvent).toHaveBeenCalledOnce()
+      expect(h.dispatchPersistedChannelInbound).toHaveBeenCalledOnce()
+      expect(h.processDueAiRepliesAfterGrace).not.toHaveBeenCalled()
+    })
+  })
+
+  it('queues the AI reply before independent automation work finishes', async () => {
+    h.enqueueDelayedAiReply.mockImplementation(async () => {
+      expect(h.state.automationCompleted).toBe(0)
+    })
+
+    await runWebhook()
+
+    expect(h.state.automationCompleted).toBe(3)
+  })
+
+  it('queues the AI reply while independent automations are still running', async () => {
+    h.enqueueDelayedAiReply.mockImplementation(async () => {
+      expect(h.state.automationCompleted).toBe(0)
+    })
+
+    await runWebhook()
+
     expect(h.state.automationCompleted).toBe(3)
   })
 })

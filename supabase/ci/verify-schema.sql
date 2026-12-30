@@ -20,6 +20,9 @@ BEGIN
   IF to_regclass('public.whatsapp_config') IS NULL THEN
     RAISE EXCEPTION 'public.whatsapp_config is missing — migrations did not apply';
   END IF;
+  IF to_regclass('public.ai_reply_queue') IS NULL THEN
+    RAISE EXCEPTION 'public.ai_reply_queue is missing — migration 054 did not apply';
+  END IF;
 
   -- Supabase provides the storage schema; migrations 016/020/023 write
   -- to it. If it is absent the bucket migrations silently accomplish

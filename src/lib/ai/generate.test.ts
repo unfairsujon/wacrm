@@ -10,7 +10,6 @@ function config(overrides: Partial<AiConfig> = {}): AiConfig {
     systemPrompt: null,
     isActive: true,
     autoReplyEnabled: false,
-    autoReplyMaxPerConversation: 3,
     handoffAgentId: null,
     embeddingsApiKey: null,
     ...overrides,
@@ -84,6 +83,7 @@ describe('generateReply — OpenAI', () => {
       config: config({ provider: 'openai' }),
       systemPrompt: 'sys',
       messages: [{ role: 'user', content: 'Hi' }],
+      maxOutputTokens: 96,
     })
 
     expect(res).toEqual({
@@ -94,6 +94,9 @@ describe('generateReply — OpenAI', () => {
     const [url, opts] = fetchMock.mock.calls[0]
     expect(url).toContain('api.openai.com')
     expect(opts.headers.Authorization).toBe('Bearer sk-test')
+    expect(
+      JSON.parse(String(opts.body)).max_completion_tokens,
+    ).toBe(96)
   })
 
   it('maps a 401 to an invalid_key AiError', async () => {
@@ -142,6 +145,7 @@ describe('generateReply — Anthropic', () => {
       config: config({ provider: 'anthropic', apiKey: 'sk-ant-x' }),
       systemPrompt: 'sys',
       messages: [{ role: 'user', content: 'Hello' }],
+      maxOutputTokens: 128,
     })
 
     // Anthropic reports input/output only — total is summed by normalizeUsage.
@@ -154,6 +158,7 @@ describe('generateReply — Anthropic', () => {
     expect(url).toContain('api.anthropic.com')
     expect(opts.headers['x-api-key']).toBe('sk-ant-x')
     expect(opts.headers['anthropic-version']).toBeTruthy()
+    expect(JSON.parse(String(opts.body)).max_tokens).toBe(128)
   })
 
   it('detects handoff in the model output', async () => {
@@ -190,5 +195,26 @@ describe('generateReply — Anthropic', () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(body.messages[0].role).toBe('user')
     expect(body.messages).toHaveLength(1)
+  })
+})
+
+describe('generateReply — Gemini', () => {
+  it('uses the request-specific output cap', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okResponse({
+        candidates: [{ content: { parts: [{ text: 'বাংলা উত্তর' }] } }],
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await generateReply({
+      config: config({ provider: 'gemini', apiKey: 'AIza-test' }),
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'Hi' }],
+      maxOutputTokens: 144,
+    })
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body))
+    expect(body.generationConfig.maxOutputTokens).toBe(144)
   })
 })

@@ -5,16 +5,23 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import type { Notification } from "@/types";
-import { Bell, CheckCheck, Loader2, UserPlus } from "lucide-react";
+import {
+  Bell,
+  CheckCheck,
+  Loader2,
+  MessageSquare,
+  UserPlus,
+} from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { PushNotificationControl } from "@/components/notifications/push-notification-control";
 
-// Icon per notification type. Only one type exists today
-// (conversation_assigned) but this keeps future types a one-line add.
+// One icon per event type, keeping the list easy to scan.
 const TYPE_ICON: Record<Notification["type"], typeof Bell> = {
   conversation_assigned: UserPlus,
+  new_message: MessageSquare,
 };
 
 export default function NotificationsPage() {
@@ -47,7 +54,7 @@ export default function NotificationsPage() {
     load();
   }, [load]);
 
-  // Realtime — new assignments appear without a refresh, and a
+  // Realtime — new messages and assignments appear without a refresh, and a
   // "mark all read" fired from another tab/device stays in sync here.
   useEffect(() => {
     const supabase = createClient();
@@ -163,11 +170,11 @@ export default function NotificationsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Notifications</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Conversations other teammates assign to you show up here.
+            Customer messages and conversations assigned to you show up here.
           </p>
         </div>
         <Button
@@ -175,6 +182,7 @@ export default function NotificationsPage() {
           size="sm"
           disabled={unreadIds.length === 0 || markingAll}
           onClick={markAllRead}
+          className="w-full sm:w-auto"
         >
           {markingAll ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -185,6 +193,8 @@ export default function NotificationsPage() {
         </Button>
       </div>
 
+      <PushNotificationControl />
+
       {notifications.length === 0 ? (
         <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/40">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
@@ -194,8 +204,8 @@ export default function NotificationsPage() {
             No notifications yet
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            You&apos;ll see an alert here when someone assigns you a
-            conversation.
+            You&apos;ll see alerts here when customers message or teammates
+            assign you a conversation.
           </p>
         </div>
       ) : (

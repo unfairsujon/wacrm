@@ -1,37 +1,47 @@
-import { describe, it, expect } from 'vitest'
-import { buildHandoffSummary } from './handoff'
+import { describe, it, expect } from 'vitest';
+import { buildHandoffAcknowledgement, buildHandoffSummary } from './handoff';
+
+describe('buildHandoffAcknowledgement', () => {
+  it('uses the customer language for Bengali and Korean', () => {
+    expect(
+      buildHandoffAcknowledgement([{ role: 'user', content: 'দাম কত?' }])
+    ).toContain('আমাদের টিমের কাছে');
+    expect(
+      buildHandoffAcknowledgement([
+        { role: 'user', content: '가격이 얼마예요?' },
+      ])
+    ).toContain('담당자에게 전달');
+  });
+
+  it('uses a concise English fallback when the language is unknown', () => {
+    expect(buildHandoffAcknowledgement([{ role: 'user', content: 'Hi' }])).toBe(
+      'Thanks for your message. I’m passing this to our team so they can help with accurate information.'
+    );
+  });
+
+  it('uses Bengali fallback when the business requires Bengali replies', () => {
+    expect(
+      buildHandoffAcknowledgement(
+        [{ role: 'user', content: 'How much does this cost?' }],
+        true
+      )
+    ).toContain('আমাদের টিমের কাছে');
+  });
+});
 
 describe('buildHandoffSummary', () => {
-  it('notes the reply count and quotes the last customer message', () => {
+  it('quotes the last customer message', () => {
     const summary = buildHandoffSummary({
       messages: [
         { role: 'user', content: 'Hi' },
         { role: 'assistant', content: 'Hello! How can I help?' },
         { role: 'user', content: 'I want a refund' },
       ],
-      replyCount: 2,
-    })
+    });
     expect(summary).toBe(
-      '🤖 AI agent handed off after 2 replies. Last customer message: “I want a refund”',
-    )
-  })
-
-  it('uses the singular "reply" for a count of one', () => {
-    const summary = buildHandoffSummary({
-      messages: [{ role: 'user', content: 'help' }],
-      replyCount: 1,
-    })
-    expect(summary).toContain('after 1 reply.')
-  })
-
-  it('says "without replying" when the bot bailed on the first inbound', () => {
-    const summary = buildHandoffSummary({
-      messages: [{ role: 'user', content: 'agent please' }],
-      replyCount: 0,
-    })
-    expect(summary).toContain('handed off without replying.')
-    expect(summary).toContain('“agent please”')
-  })
+      '🤖 AI agent handed off to a human. Last customer message: “I want a refund”'
+    );
+  });
 
   it('picks the most recent customer turn, ignoring assistant turns', () => {
     const summary = buildHandoffSummary({
@@ -40,27 +50,24 @@ describe('buildHandoffSummary', () => {
         { role: 'user', content: 'second' },
         { role: 'assistant', content: 'a reply' },
       ],
-      replyCount: 1,
-    })
-    expect(summary).toContain('“second”')
-  })
+    });
+    expect(summary).toContain('“second”');
+  });
 
   it('collapses whitespace and truncates a long message', () => {
-    const long = 'x'.repeat(300)
+    const long = 'x'.repeat(300);
     const summary = buildHandoffSummary({
       messages: [{ role: 'user', content: long }],
-      replyCount: 0,
-    })
-    expect(summary).toContain('…')
+    });
+    expect(summary).toContain('…');
     // 160-char cap on the quote; the whole note stays well under 250.
-    expect(summary.length).toBeLessThan(250)
-  })
+    expect(summary.length).toBeLessThan(250);
+  });
 
   it('degrades gracefully when there is no customer message', () => {
     const summary = buildHandoffSummary({
       messages: [{ role: 'assistant', content: 'greeting' }],
-      replyCount: 0,
-    })
-    expect(summary).toBe('🤖 AI agent handed off without replying.')
-  })
-})
+    });
+    expect(summary).toBe('🤖 AI agent handed off to a human.');
+  });
+});

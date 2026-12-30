@@ -7,6 +7,10 @@ import {
   verifyPhoneNumber,
 } from '@/lib/whatsapp/meta-api'
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption'
+import {
+  canAddWhatsAppNumber,
+  getWhatsAppNumberLimit,
+} from '@/lib/billing/whatsapp-number-limit'
 
 /**
  * Resolve the caller's account_id from their profile. Inlined here
@@ -60,7 +64,7 @@ function supabaseAdmin() {
  *   { connected: false, reason: 'token_corrupted',  message: '...', needs_reset: true }
  *   { connected: false, reason: 'meta_api_error',   message: '...' }
  */
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const supabase = await createClient()
 
@@ -85,11 +89,11 @@ export async function GET() {
       )
     }
 
-    const { data: config, error: configError } = await supabase
+    const { data: configs, error: configError } = await supabase
       .from('whatsapp_config')
-      .select('phone_number_id, access_token, status')
+      .select('*')
       .eq('account_id', accountId)
-      .maybeSingle()
+      .order('created_at', { ascending: true })
 
     if (configError) {
       console.error('Error fetching whatsapp_config:', configError)
@@ -99,12 +103,38 @@ export async function GET() {
       )
     }
 
+    const numberLimit = await getWhatsAppNumberLimit(supabase, accountId)
+    const configSummaries = (configs ?? []).map((row) => ({
+      id: row.id,
+      phone_number_id: row.phone_number_id,
+      display_phone_number: row.display_phone_number,
+      waba_id: row.waba_id,
+      status: row.status,
+      connected_at: row.connected_at,
+      registered_at: row.registered_at,
+      subscribed_apps_at: row.subscribed_apps_at,
+      last_registration_error: row.last_registration_error,
+      mirror_inbound_media: row.mirror_inbound_media,
+      created_at: row.created_at,
+    }))
+    const requestedConfigId = new URL(request.url).searchParams.get('config_id')
+    const config = requestedConfigId
+      ? (configs ?? []).find((row) => row.id === requestedConfigId)
+      : configs?.[0]
+    const connectionSummary = {
+      configs: configSummaries,
+      number_limit: numberLimit,
+      number_count: configSummaries.length,
+      config: configSummaries.find((row) => row.id === config?.id) ?? null,
+    }
+
     if (!config) {
       return NextResponse.json(
         {
           connected: false,
           reason: 'no_config',
           message: 'No WhatsApp configuration saved yet. Fill in the form and click Save Configuration.',
+          ...connectionSummary,
         },
         { status: 200 }
       )
@@ -124,6 +154,7 @@ export async function GET() {
           needs_reset: true,
           message:
             'The stored access token cannot be decrypted with the current ENCRYPTION_KEY. This usually means the key changed, or it differs between environments (local vs Hostinger vs Vercel). Click "Reset Configuration" below, then re-save.',
+          ...connectionSummary,
         },
         { status: 200 }
       )
@@ -135,7 +166,11 @@ export async function GET() {
         phoneNumberId: config.phone_number_id,
         accessToken,
       })
-      return NextResponse.json({ connected: true, phone_info: phoneInfo })
+      return NextResponse.json({
+        connected: true,
+        phone_info: phoneInfo,
+        ...connectionSummary,
+      })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown Meta API error'
       console.error('[whatsapp/config GET] Meta API verification failed:', message)
@@ -144,6 +179,7 @@ export async function GET() {
           connected: false,
           reason: 'meta_api_error',
           message: `Meta API rejected the credentials: ${message}`,
+          ...connectionSummary,
         },
         { status: 200 }
       )
@@ -185,7 +221,14 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json()
-    const { phone_number_id, waba_id, access_token, verify_token, pin } = body
+    const {
+      config_id,
+      phone_number_id,
+      waba_id,
+      access_token,
+      verify_token,
+      pin,
+    } = body
 
     if (!access_token || !phone_number_id) {
       return NextResponse.json(
@@ -209,7 +252,7 @@ export async function POST(request: Request) {
     // throw PGRST116 ("multiple rows"), silently dropping every
     // inbound message. See issue #136. Post-multi-user we key on
     // account_id (not user_id) since teammates inside the same account
-    // all share one config; the conflict is between accounts.
+    // all share the account's connection list; the conflict is between accounts.
     const { data: claimed, error: claimedError } = await supabaseAdmin()
       .from('whatsapp_config')
       .select('account_id')
@@ -233,6 +276,48 @@ export async function POST(request: Request) {
         },
         { status: 409 }
       )
+    }
+
+    const { data: existing, error: existingError } = await supabase
+      .from('whatsapp_config')
+      .select('id, registered_at, phone_number_id')
+      .eq('account_id', accountId)
+      .eq(config_id ? 'id' : 'phone_number_id', config_id || phone_number_id)
+      .maybeSingle()
+
+    if (existingError) {
+      console.error('Error checking existing WhatsApp connection:', existingError)
+      return NextResponse.json(
+        { error: 'Failed to validate configuration' },
+        { status: 500 }
+      )
+    }
+
+    if (!existing) {
+      const { count, error: countError } = await supabase
+        .from('whatsapp_config')
+        .select('id', { count: 'exact', head: true })
+        .eq('account_id', accountId)
+      if (countError) {
+        console.error('Error counting WhatsApp connections:', countError)
+        return NextResponse.json(
+          { error: 'Failed to validate connection limit' },
+          { status: 500 }
+        )
+      }
+
+      const numberLimit = await getWhatsAppNumberLimit(supabase, accountId)
+      if (!canAddWhatsAppNumber(count ?? 0, numberLimit)) {
+        return NextResponse.json(
+          {
+            error: `Your current plan allows up to ${numberLimit} WhatsApp number${numberLimit === 1 ? '' : 's'}. Upgrade your plan to connect more.`,
+            code: 'whatsapp_number_limit_reached',
+            number_limit: numberLimit,
+            number_count: count ?? 0,
+          },
+          { status: 409 }
+        )
+      }
     }
 
     // Verify credentials with Meta BEFORE saving
@@ -272,12 +357,6 @@ export async function POST(request: Request) {
     // Look up any pre-existing row for this account so we know whether
     // this number is already registered with Meta — if so we can skip
     // /register when the user didn't provide a PIN this time around.
-    const { data: existing } = await supabase
-      .from('whatsapp_config')
-      .select('id, registered_at, phone_number_id')
-      .eq('account_id', accountId)
-      .maybeSingle()
-
     const sameNumber =
       existing?.phone_number_id === phone_number_id &&
       existing?.registered_at != null
@@ -355,6 +434,7 @@ export async function POST(request: Request) {
     // user through a retry.
     const baseRow = {
       phone_number_id,
+      display_phone_number: phoneInfo.display_phone_number,
       waba_id: waba_id || null,
       access_token: encryptedAccessToken,
       verify_token: encryptedVerifyToken,
@@ -366,39 +446,57 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
     }
 
+    let savedConfigId = existing?.id ?? null
     if (existing) {
-      const { error: updateError } = await supabase
+      const { data: updated, error: updateError } = await supabase
         .from('whatsapp_config')
         .update(baseRow)
-        .eq('account_id', accountId)
+        .eq('id', existing.id)
+        .select('id')
+        .single()
 
-      if (updateError) {
+      if (updateError || !updated) {
         console.error('Error updating whatsapp_config:', updateError)
         return NextResponse.json(
           { error: 'Failed to update configuration' },
           { status: 500 }
         )
       }
+      savedConfigId = updated.id
     } else {
-      // Insert with both columns: `account_id` is the tenancy key
-      // (NOT NULL post-017, UNIQUE so duplicates trip the constraint
-      // up-front), `user_id` is the audit column identifying which
-      // member of the account saved the config.
-      const { error: insertError } = await supabase
+      // account_id is the tenancy key; user_id records who created it.
+      const { data: inserted, error: insertError } = await supabase
         .from('whatsapp_config')
         .insert({
           account_id: accountId,
           user_id: user.id,
           ...baseRow,
         })
+        .select('id')
+        .single()
 
-      if (insertError) {
+      if (insertError || !inserted) {
         console.error('Error inserting whatsapp_config:', insertError)
+        if (
+          insertError.code === '23514' &&
+          insertError.message.includes('WhatsApp connection limit reached')
+        ) {
+          const numberLimit = await getWhatsAppNumberLimit(supabase, accountId)
+          return NextResponse.json(
+            {
+              error: `Your current plan allows up to ${numberLimit} WhatsApp number${numberLimit === 1 ? '' : 's'}. Upgrade your plan to connect more.`,
+              code: 'whatsapp_number_limit_reached',
+              number_limit: numberLimit,
+            },
+            { status: 409 }
+          )
+        }
         return NextResponse.json(
           { error: 'Failed to save configuration' },
           { status: 500 }
         )
       }
+      savedConfigId = inserted.id
     }
 
     if (registrationError) {
@@ -411,6 +509,7 @@ export async function POST(request: Request) {
         registered: false,
         registration_error: registrationError,
         phone_info: phoneInfo,
+        config_id: savedConfigId,
       })
     }
 
@@ -424,6 +523,7 @@ export async function POST(request: Request) {
       // rather than claiming the number is fully live.
       registration_skipped: registrationSkipped,
       phone_info: phoneInfo,
+      config_id: savedConfigId,
     })
   } catch (error) {
     console.error('Error in WhatsApp config POST:', error)
@@ -438,7 +538,7 @@ export async function POST(request: Request) {
  * Used by the "Reset Configuration" button to recover from a corrupted
  * encrypted token (mismatched ENCRYPTION_KEY across environments).
  */
-export async function DELETE() {
+export async function DELETE(request: Request) {
   try {
     const supabase = await createClient()
 
@@ -459,10 +559,21 @@ export async function DELETE() {
       )
     }
 
-    const { error: deleteError } = await supabase
+    const configId = new URL(request.url).searchParams.get('config_id')
+    if (!configId) {
+      return NextResponse.json(
+        { error: 'config_id is required' },
+        { status: 400 }
+      )
+    }
+
+    const { data: deleted, error: deleteError } = await supabase
       .from('whatsapp_config')
       .delete()
       .eq('account_id', accountId)
+      .eq('id', configId)
+      .select('id')
+      .maybeSingle()
 
     if (deleteError) {
       console.error('Error deleting whatsapp_config:', deleteError)
@@ -472,7 +583,14 @@ export async function DELETE() {
       )
     }
 
-    return NextResponse.json({ success: true })
+    if (!deleted) {
+      return NextResponse.json(
+        { error: 'WhatsApp configuration not found' },
+        { status: 404 }
+      )
+    }
+
+    return NextResponse.json({ success: true, config_id: deleted.id })
   } catch (error) {
     console.error('Error in WhatsApp config DELETE:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

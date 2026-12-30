@@ -1,0 +1,15 @@
+{
+    "configurations": [
+        {
+            "name": "Containers: Node.js Launch",
+            "type": "docker",
+            "request": "launch",
+            "preLaunchTask": "docker-run: debug",
+            "platform": "node",
+            "node": {
+                "package": "${workspaceFolder}/node_modules/@unrs/resolver-binding-win32-x64-msvc/package.json",
+                "localRoot": "${workspaceFolder}/node_modules/@unrs/resolver-binding-win32-x64-msvc"
+            }
+        }
+    ]
+}

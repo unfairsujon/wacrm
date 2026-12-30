@@ -24,6 +24,7 @@ import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
 import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
 import { resolveAuditUserId, ContactError } from '@/lib/api/v1/contacts';
+import { getWhatsAppConfigForAccount } from '@/lib/whatsapp/account-config';
 
 export interface ResolvedConversation {
   conversationId: string;
@@ -55,11 +56,7 @@ export async function resolveConversationByPhone(
 
   // Fail fast (and create nothing) when the account has no WhatsApp
   // connected — the same error the send would raise anyway.
-  const { data: config } = await db
-    .from('whatsapp_config')
-    .select('id')
-    .eq('account_id', accountId)
-    .maybeSingle();
+  const { data: config } = await getWhatsAppConfigForAccount(db, accountId);
   if (!config) {
     throw new SendMessageError(
       'whatsapp_not_configured',
@@ -146,7 +143,8 @@ export async function resolveConversationByPhone(
     db,
     accountId,
     contactId,
-    ownerUserId
+    ownerUserId,
+    config.phone_number_id,
   );
 
   return { conversationId, contactId, contactCreated };
@@ -162,7 +160,8 @@ async function findOrCreateConversationRow(
   db: SupabaseClient,
   accountId: string,
   contactId: string,
-  ownerUserId: string
+  ownerUserId: string,
+  whatsappPhoneNumberId: string,
 ): Promise<string> {
   const { data: existing, error: findErr } = await db
     .from('conversations')
@@ -187,6 +186,7 @@ async function findOrCreateConversationRow(
       account_id: accountId,
       user_id: ownerUserId,
       contact_id: contactId,
+      whatsapp_phone_number_id: whatsappPhoneNumberId,
     })
     .select('id')
     .single();

@@ -1,0 +1,12 @@
+services:
+  unrsresolverbindingwin32x64msvc:
+    image: unrsresolverbindingwin32x64msvc
+    build:
+      context: node_modules/@unrs/resolver-binding-win32-x64-msvc
+      dockerfile: ./Dockerfile
+    environment:
+      NODE_ENV: development
+    ports:
+      - 3000:3000
+      - 9229:9229
+    command: ["node", "--inspect=0.0.0.0:9229", "resolver.win32-x64-msvc.node"]

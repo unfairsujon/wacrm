@@ -15,8 +15,10 @@ import {
   resolveTemplateRow,
   templateContentText,
 } from '@/lib/whatsapp/template-body'
+import { getWhatsAppConfigForAccount } from '@/lib/whatsapp/account-config'
 import { supabaseAdmin } from './admin-client'
 import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
+import { sendChannelBotText } from '@/lib/channels/server'
 
 // ------------------------------------------------------------
 // Automation-side Meta sender.
@@ -112,6 +114,27 @@ type SendInput =
 
 async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
+  const { data: conversation, error: conversationError } = await db
+    .from('conversations')
+    .select('channel')
+    .eq('id', input.conversationId)
+    .eq('account_id', input.accountId)
+    .maybeSingle()
+  if (conversationError) {
+    throw new Error(`conversation lookup failed: ${conversationError.message}`)
+  }
+  if (conversation?.channel && conversation.channel !== 'whatsapp') {
+    if (input.kind !== 'text') {
+      throw new Error('WhatsApp templates are not available on this channel')
+    }
+    const sent = await sendChannelBotText({
+      accountId: input.accountId,
+      conversationId: input.conversationId,
+      text: input.text,
+    })
+    return { whatsapp_message_id: sent.externalMessageId }
+  }
+
   const access = await checkAccountMessagingAccess(db, input.accountId)
   if (!access.allowed) {
     throw new Error(access.message)
@@ -140,11 +163,11 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     throw new Error(`contact phone invalid: ${contact.phone}`)
   }
 
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', input.accountId)
-    .single()
+  const { data: config, error: configErr } = await getWhatsAppConfigForAccount(
+    db,
+    input.accountId,
+    input.conversationId,
+  )
   if (configErr || !config) {
     throw new Error('WhatsApp not configured for this account')
   }

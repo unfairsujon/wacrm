@@ -848,6 +848,24 @@ async function processMessage(
     return
   }
 
+  // --- Start: Sentiment Analysis & Auto-Tagging ---
+  if (contentText) {
+    try {
+      let sentiment = 'neutral';
+      const textLower = contentText.toLowerCase();
+      if (textLower.includes('ভালো') || textLower.includes('ধন্যবাদ') || textLower.includes('happy')) sentiment = 'positive';
+      else if (textLower.includes('খারাপ') || textLower.includes('সমস্যা') || textLower.includes('help')) sentiment = 'negative';
+
+      await supabaseAdmin()
+        .from('contacts')
+        .update({ tags: [sentiment] })
+        .eq('id', contactRecord.id);
+    } catch (err) {
+      console.error('[webhook] Auto-tagging failed:', err);
+    }
+  }
+  // --- End: Sentiment Analysis & Auto-Tagging ---
+
   // Update conversation. The unread bump is done DB-side (migration 037's
   // bump_conversation_on_inbound) rather than as a read-modify-write of the
   // snapshot loaded above: two inbound messages for the same conversation

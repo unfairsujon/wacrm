@@ -6,6 +6,7 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit'
+import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
 import {
   sendMessageToConversation,
   validateSendMessageParams,
@@ -34,29 +35,12 @@ export async function POST(request: Request) {
     // to DB"). RLS can't un-send that, so the role check belongs here.
     const { supabase, accountId, userId } = await requireRole('agent')
 
-    // Check subscription status, ban/pause flags, and message quota limit
-    const { data: accountData } = await supabase
-      .from('accounts')
-      .select('trial_ends_at, subscription_active_until, is_banned, is_paused, message_quota_limit, messages_used_this_period')
-      .eq('id', accountId)
-      .single()
-
-    if (accountData) {
-      if (accountData.is_banned) {
-        return NextResponse.json({ error: 'Account is suspended/banned.' }, { status: 403 })
-      }
-      if (accountData.is_paused) {
-        return NextResponse.json({ error: 'Account is temporarily paused.' }, { status: 403 })
-      }
-      const now = Date.now()
-      const trialOk = now < new Date(accountData.trial_ends_at).getTime()
-      const subOk = !!accountData.subscription_active_until && now < new Date(accountData.subscription_active_until).getTime()
-      if (!trialOk && !subOk) {
-        return NextResponse.json({ error: 'Trial or subscription expired. Please renew your plan.' }, { status: 402 })
-      }
-      if ((accountData.messages_used_this_period ?? 0) >= (accountData.message_quota_limit ?? 5000)) {
-        return NextResponse.json({ error: 'Monthly message quota exceeded. Please upgrade your plan.' }, { status: 402 })
-      }
+    const access = await checkAccountMessagingAccess(supabase, accountId)
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: access.message },
+        { status: access.statusCode }
+      )
     }
 
     // Per-user rate limit. Bucket key is scoped to this route so
@@ -191,16 +175,6 @@ export async function POST(request: Request) {
         interactivePayload: interactive_payload,
         replyToMessageId: reply_to_message_id,
       })
-
-      // Increment message quota usage
-      if (accountData) {
-        await supabase
-          .from('accounts')
-          .update({
-            messages_used_this_period: (accountData.messages_used_this_period ?? 0) + 1,
-          })
-          .eq('id', accountId)
-      }
 
       return NextResponse.json({
         success: true,

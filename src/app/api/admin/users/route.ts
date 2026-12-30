@@ -5,6 +5,7 @@
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
+import { computeBillingStatus } from "@/lib/billing/status";
 import {
   NotPlatformAdminError,
   requirePlatformRole,
@@ -33,7 +34,7 @@ export async function GET() {
         .in("account_id", accountIds),
       admin
         .from("whatsapp_config")
-        .select("account_id,phone_number_id,status")
+        .select("account_id,display_phone_number,phone_number_id,status,created_at")
         .in("account_id", accountIds),
     ]);
 
@@ -46,21 +47,46 @@ export async function GET() {
         });
       }
     }
-    const configsByAccount = new Map<string, { phoneNumberId?: string; status?: string }>();
+    const configsByAccount = new Map<
+      string,
+      { phoneNumber?: string; status?: string; count: number }
+    >();
     for (const config of configsResult.data ?? []) {
-      configsByAccount.set(config.account_id, {
-        phoneNumberId: config.phone_number_id ?? undefined,
-        status: config.status ?? undefined,
-      });
+      const current = configsByAccount.get(config.account_id);
+      if (current) {
+        current.count += 1;
+      } else {
+        configsByAccount.set(config.account_id, {
+          phoneNumber: config.display_phone_number || config.phone_number_id || undefined,
+          status: config.status ?? undefined,
+          count: 1,
+        });
+      }
     }
 
-    const users = (data ?? []).map((account) => ({
-      ...account,
-      owner_email: profilesByAccount.get(account.id)?.email ?? null,
-      owner_name: profilesByAccount.get(account.id)?.name ?? null,
-      whatsapp_phone: configsByAccount.get(account.id)?.phoneNumberId ?? null,
-      whatsapp_status: configsByAccount.get(account.id)?.status ?? "disconnected",
-    }));
+    const users = (data ?? []).map((account) => {
+      const billing = computeBillingStatus({
+        account,
+        hasPendingSubmission: false,
+      });
+      const billingValidUntil =
+        billing.status === "active"
+          ? billing.subscriptionActiveUntil ?? billing.trialEndsAt
+          : billing.status === "trial"
+            ? billing.trialEndsAt
+            : billing.subscriptionActiveUntil ?? billing.trialEndsAt;
+
+      return {
+        ...account,
+        billing_status: billing.status,
+        billing_valid_until: billingValidUntil.toISOString(),
+        owner_email: profilesByAccount.get(account.id)?.email ?? null,
+        owner_name: profilesByAccount.get(account.id)?.name ?? null,
+        whatsapp_phone: configsByAccount.get(account.id)?.phoneNumber ?? null,
+        whatsapp_number_count: configsByAccount.get(account.id)?.count ?? 0,
+        whatsapp_status: configsByAccount.get(account.id)?.status ?? "disconnected",
+      };
+    });
 
     return NextResponse.json({ users });
   } catch (err) {

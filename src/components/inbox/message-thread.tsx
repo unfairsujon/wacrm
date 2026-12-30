@@ -13,7 +13,6 @@ import type {
   MessageReaction,
   Contact,
   ConversationStatus,
-  MessageTemplate,
   Profile,
   InteractiveMessagePayload,
 } from "@/types";
@@ -40,6 +39,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { MessageBubble } from "./message-bubble";
+import { ContactAvatar } from "./contact-avatar";
 import { MessageActions } from "./message-actions";
 import { MediaLightbox } from "./media-lightbox";
 import { collectMediaGallery } from "@/lib/media/gallery";
@@ -49,11 +49,10 @@ import {
   type SendMediaPayload,
 } from "./message-composer";
 import { deleteAccountMedia } from "@/lib/storage/upload-media";
-import { TemplatePicker } from "./template-picker";
 import { AiThreadBanner } from "./ai-thread-banner";
 import { buildReplyPreview } from "./reply-quote";
-import { renderTemplateBody } from "@/lib/whatsapp/template-body";
 import { toast } from "sonner";
+import { getContactDisplayName } from "@/lib/inbox/conversations";
 
 interface ReplyDraft {
   id: string;
@@ -72,6 +71,10 @@ interface MessageThreadProps {
   onAssignChange: (
     conversationId: string,
     assignedAgentId: string | null,
+  ) => void;
+  onAiReplyDisabledChange?: (
+    conversationId: string,
+    disabled: boolean,
   ) => void;
   /**
    * On mobile, the thread is shown full-screen with the conversation list
@@ -158,6 +161,7 @@ export function MessageThread({
   onUpdateMessage,
   onStatusChange,
   onAssignChange,
+  onAiReplyDisabledChange,
   onBack,
   resyncToken = 0,
   onRefresh,
@@ -172,7 +176,6 @@ export function MessageThread({
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [reactions, setReactions] = useState<MessageReaction[]>([]);
   // Purely visual spin state for the manual-refresh button. The actual
@@ -272,6 +275,12 @@ export function MessageThread({
 
   const conversationId = conversation?.id;
   const hasUnread = (conversation?.unread_count ?? 0) > 0;
+  const channel = conversation?.channel ?? "whatsapp";
+  const textOnlyChannel = channel !== "whatsapp";
+  const sessionExpired =
+    conversation?.thread_type === "comment" || channel === "telegram"
+      ? false
+      : sessionInfo.expired;
 
   const mediaMessageId =
     openMedia && openMedia.conversationId === conversationId
@@ -484,16 +493,27 @@ export function MessageThread({
       setReplyTo(null);
 
       try {
-        const res = await fetch("/api/whatsapp/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            conversation_id: conversation.id,
-            message_type: "text",
-            content_text: text,
-            reply_to_message_id: replyToId,
-          }),
-        });
+        const isWhatsApp = (conversation.channel ?? "whatsapp") === "whatsapp";
+        const res = await fetch(
+          isWhatsApp ? "/api/whatsapp/send" : "/api/channels/send",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              isWhatsApp
+                ? {
+                    conversation_id: conversation.id,
+                    message_type: "text",
+                    content_text: text,
+                    reply_to_message_id: replyToId,
+                  }
+                : {
+                    conversation_id: conversation.id,
+                    content_text: text,
+                  },
+            ),
+          },
+        );
 
         const payload = await res.json().catch(() => ({}));
 
@@ -522,7 +542,7 @@ export function MessageThread({
 
   const handleSendMedia = useCallback(
     async (payload: SendMediaPayload) => {
-      if (!conversation) return;
+      if (!conversation || (conversation.channel && conversation.channel !== "whatsapp")) return;
 
       // Documents show their filename in our own bubble (and to the
       // recipient as the Meta caption when no caption was typed); other
@@ -588,7 +608,7 @@ export function MessageThread({
 
   const handleSendInteractive = useCallback(
     async (payload: InteractiveMessagePayload, replyToId?: string) => {
-      if (!conversation) return;
+      if (!conversation || (conversation.channel && conversation.channel !== "whatsapp")) return;
 
       const tempId = `temp-${Date.now()}`;
       // Optimistic bubble — renders the buttons/list immediately via the
@@ -654,80 +674,6 @@ export function MessageThread({
     [conversation, onStatusChange]
   );
 
-  const handleOpenTemplates = useCallback(() => {
-    setTemplateModalOpen(true);
-  }, []);
-
-  const handleSendTemplate = useCallback(
-    async (
-      template: MessageTemplate,
-      values: {
-        body: string[];
-        headerText?: string;
-        buttonParams?: Record<number, string>;
-      },
-    ) => {
-      if (!conversation) return;
-
-      const renderedBody = renderTemplateBody(template.body_text, values.body);
-      const tempId = `temp-${Date.now()}`;
-
-      const optimisticMsg: Message = {
-        id: tempId,
-        conversation_id: conversation.id,
-        sender_type: "agent",
-        content_type: "template",
-        content_text: renderedBody,
-        template_name: template.name,
-        status: "sending",
-        created_at: new Date().toISOString(),
-      };
-      onNewMessage(optimisticMsg);
-
-      try {
-        const res = await fetch("/api/whatsapp/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            conversation_id: conversation.id,
-            message_type: "template",
-            template_name: template.name,
-            template_language: template.language,
-            // Structured params drive the new send-builder path
-            // (header media + URL button substitution). Body values
-            // are mirrored under both shapes so the route can fall
-            // back if the template row isn't found locally.
-            template_message_params: {
-              body: values.body,
-              headerText: values.headerText,
-              buttonParams: values.buttonParams,
-            },
-            template_params: values.body,
-            content_text: renderedBody,
-          }),
-        });
-
-        const payload = await res.json().catch(() => ({}));
-
-        if (!res.ok) {
-          const reason = payload?.error || `HTTP ${res.status}`;
-          console.error("Failed to send template:", reason);
-          toast.error(`Failed to send template: ${reason}`);
-          onUpdateMessage(tempId, { status: "failed" });
-          return;
-        }
-
-        onUpdateMessage(tempId, { status: "sent" });
-      } catch (err) {
-        console.error("Failed to send template:", err);
-        const reason = err instanceof Error ? err.message : "network error";
-        toast.error(`Failed to send template: ${reason}`);
-        onUpdateMessage(tempId, { status: "failed" });
-      }
-    },
-    [conversation, onNewMessage, onUpdateMessage],
-  );
-
   // Build a quick id → Message map so reply quotes can be rendered without
   // an extra fetch — the thread already holds the full conversation.
   const messagesById = useMemo(() => {
@@ -751,10 +697,10 @@ export function MessageThread({
     return map;
   }, [reactions]);
 
-  const contactDisplayName = contact?.name || contact?.phone || "Customer";
+  const contactDisplayName = getContactDisplayName(contact, "Customer");
 
   // Author label for a quoted message: "You" when we sent the parent,
-  // contact name when the customer sent it.
+  // the customer's phone number when they sent it.
   const authorLabelFor = useCallback(
     (m: Message): string => {
       const isAgentMsg =
@@ -879,7 +825,7 @@ export function MessageThread({
     );
   }
 
-  const displayName = contact.name || contact.phone;
+  const displayName = getContactDisplayName(contact, "Customer");
   const messageGroups = groupMessagesByDate(messages);
   const currentStatus = STATUS_OPTIONS.find(
     (s) => s.value === conversation.status
@@ -916,25 +862,38 @@ export function MessageThread({
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
-            {displayName.charAt(0).toUpperCase()}
-          </div>
+          <ContactAvatar
+            contact={contact}
+            fallback="Customer"
+            className="h-9 w-9"
+          />
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-foreground">{displayName}</h2>
-            <p className="truncate text-xs text-muted-foreground">{contact.phone}</p>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <Badge variant="outline" className="px-1.5 py-0 text-[9px]">
+                {t(`channel${channel.charAt(0).toUpperCase()}${channel.slice(1)}`)}
+              </Badge>
+              {conversation.thread_type === "comment" ? (
+                <Badge variant="secondary" className="px-1.5 py-0 text-[9px]">
+                  {t("commentThread")}
+                </Badge>
+              ) : null}
+            </div>
           </div>
           {/* Session timer badge — hidden on the narrowest phones so
               the name + back arrow keep their room. */}
-          <Badge
-            variant="outline"
-            className={cn(
-              "ml-1 hidden gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
-              sessionInfo.expired ? "text-red-400" : "text-primary"
-            )}
-          >
-            <Clock className="h-3 w-3" />
-            {sessionInfo.remaining}
-          </Badge>
+          {channel !== "telegram" && conversation.thread_type !== "comment" && (
+            <Badge
+              variant="outline"
+              className={cn(
+                "ml-1 hidden gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
+                sessionInfo.expired ? "text-red-400" : "text-primary"
+              )}
+            >
+              <Clock className="h-3 w-3" />
+              {sessionInfo.remaining}
+            </Badge>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -1079,6 +1038,24 @@ export function MessageThread({
         </div>
       </div>
 
+      {channel === "whatsapp" ? (
+        <AiThreadBanner
+          conversationId={conversation.id}
+          disabled={conversation.ai_autoreply_disabled ?? false}
+          handoffSummary={conversation.ai_handoff_summary}
+          assignedAgentId={assignedAgentId}
+          onChange={(patch) => {
+            onAiReplyDisabledChange?.(
+              conversation.id,
+              patch.ai_autoreply_disabled,
+            );
+            if ("assigned_agent_id" in patch) {
+              onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
+            }
+          }}
+        />
+      ) : null}
+
       {/* Messages Area */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
         {loading ? (
@@ -1089,7 +1066,7 @@ export function MessageThread({
           <div className="flex flex-col items-center justify-center py-12">
             <p className="text-sm text-muted-foreground">{t("noMessagesYet")}</p>
             <p className="text-xs text-muted-foreground">
-              {t("sendTemplateHint")}
+              {t("emptyConversationHint")}
             </p>
           </div>
         ) : (
@@ -1113,7 +1090,7 @@ export function MessageThread({
                           authorLabel:
                             parent.sender_type === "agent" || parent.sender_type === "bot"
                               ? t("me") 
-                              : contact?.name || contact?.phone || "Unknown",
+                              : getContactDisplayName(contact, "Unknown"),
                           preview: buildReplyPreview(parent, tQuote),
                         }
                       : null;
@@ -1156,38 +1133,20 @@ export function MessageThread({
         )}
       </div>
 
-      {/* AI auto-reply banner — take over an active bot, or resume it
-          after a handoff. Renders nothing unless the account has
-          auto-reply configured. */}
-      <AiThreadBanner
-        conversationId={conversation.id}
-        disabled={conversation.ai_autoreply_disabled ?? false}
-        handoffSummary={conversation.ai_handoff_summary}
-        assignedAgentId={assignedAgentId}
-        currentUserId={user?.id}
-        onChange={(patch) => {
-          if ("assigned_agent_id" in patch) {
-            onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
-          }
-        }}
-      />
-
       {/* Composer */}
+      {conversation.thread_type === "comment" ? (
+        <p className="border-t border-border bg-muted/30 px-4 py-1.5 text-[11px] text-muted-foreground">
+          {t("publicCommentReply")}
+        </p>
+      ) : null}
       <MessageComposer
-        conversationId={conversation.id}
-        sessionExpired={sessionInfo.expired}
+        sessionExpired={sessionExpired}
+        textOnly={textOnlyChannel}
         onSend={handleSend}
         onSendMedia={handleSendMedia}
         onSendInteractive={handleSendInteractive}
-        onOpenTemplates={handleOpenTemplates}
         replyTo={replyTo}
         onClearReply={() => setReplyTo(null)}
-      />
-
-      <TemplatePicker
-        open={templateModalOpen}
-        onOpenChange={setTemplateModalOpen}
-        onSelect={handleSendTemplate}
       />
 
       {/* Full-size viewer for the thread's images/videos. Renders nothing

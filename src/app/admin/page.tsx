@@ -4,15 +4,20 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   Ban,
   Building2,
+  CheckCircle2,
+  Clock3,
   CreditCard,
   Eye,
   FileClock,
   LayoutDashboard,
   Pause,
+  RefreshCw,
   Shield,
+  ShieldCheck,
   Trash2,
   UserCog,
   Users,
@@ -40,6 +45,7 @@ interface AccountRow {
   owner_email: string | null;
   owner_name: string | null;
   whatsapp_phone: string | null;
+  whatsapp_number_count: number;
   whatsapp_status: string;
   trial_ends_at: string;
   subscription_active_until: string | null;
@@ -49,6 +55,8 @@ interface AccountRow {
   message_quota_limit: number;
   messages_used_this_period: number;
   current_plan_name: string | null;
+  billing_status: "active" | "trial" | "pending_review" | "expired" | "banned" | "paused" | "quota_exceeded";
+  billing_valid_until: string;
   created_at: string;
 }
 
@@ -64,6 +72,7 @@ interface PlanRow {
   name: string;
   price_bdt: number;
   message_limit: number;
+  whatsapp_number_limit: number;
   days: number;
   features: string[];
   is_active: boolean;
@@ -109,6 +118,8 @@ export default function AdminDashboardPage() {
   const router = useRouter();
   const [error, setError] = useState("");
   const [overview, setOverview] = useState<Record<string, number> | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [staff, setStaff] = useState<StaffRow[]>([]);
   const [plans, setPlans] = useState<PlanRow[]>([]);
@@ -131,6 +142,7 @@ export default function AdminDashboardPage() {
     name: string;
     price: string;
     messageLimit: string;
+    whatsappNumberLimit: string;
     days: string;
     features: string;
   } | null>(null);
@@ -147,6 +159,7 @@ export default function AdminDashboardPage() {
 
   const fetchAll = useCallback(async () => {
     setError("");
+    setIsRefreshing(true);
     try {
       const [overviewRes, usersRes, staffRes, plansRes, paymentsRes, auditRes, billingSettingsRes] = await Promise.all([
         fetch("/api/admin/overview"),
@@ -183,8 +196,11 @@ export default function AdminDashboardPage() {
       setPayments((paymentsBody as { payments: PaymentRow[] }).payments ?? []);
       setAudit((auditBody as { audit: AuditRow[] }).audit ?? []);
       setBillingSettings((billingSettingsBody as { settings: typeof billingSettings }).settings ?? {});
+      setLastUpdated(new Date());
     } catch {
       setError("Failed to load the admin dashboard.");
+    } finally {
+      setIsRefreshing(false);
     }
   }, []);
 
@@ -317,6 +333,7 @@ export default function AdminDashboardPage() {
       name: plan.name,
       price: String(plan.price_bdt),
       messageLimit: String(plan.message_limit),
+      whatsappNumberLimit: String(plan.whatsapp_number_limit),
       days: String(plan.days),
       features: (plan.features ?? []).join("\n"),
     });
@@ -340,6 +357,7 @@ export default function AdminDashboardPage() {
         name: planDraft.name.trim(),
         price_bdt: Number(planDraft.price),
         message_limit: Number(planDraft.messageLimit),
+        whatsapp_number_limit: Number(planDraft.whatsappNumberLimit),
         days: Number(planDraft.days),
         features: planDraft.features.split("\n").map((item) => item.trim()).filter(Boolean),
         feature_keys: featureKeys,
@@ -395,54 +413,265 @@ export default function AdminDashboardPage() {
     await fetchAll();
   };
 
+  const metricCards = [
+    {
+      label: "Total accounts",
+      value: overview?.totalAccounts ?? null,
+      note: "Customer workspaces",
+      icon: Users,
+      iconStyle: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+      accent: "from-sky-500/80 to-cyan-400/70",
+    },
+    {
+      label: "Active accounts",
+      value: overview?.activeAccounts ?? null,
+      note: "Ready to use the platform",
+      icon: Activity,
+      iconStyle: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      accent: "from-emerald-500/80 to-teal-400/70",
+    },
+    {
+      label: "Pending payments",
+      value: overview?.pendingPayments ?? null,
+      note: "Awaiting review",
+      icon: CreditCard,
+      iconStyle: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+      accent: "from-amber-500/80 to-orange-400/70",
+    },
+    {
+      label: "Near message limit",
+      value: overview?.atSoftUsageLimit ?? null,
+      note: "Accounts at 80%+ of quota",
+      icon: AlertTriangle,
+      iconStyle: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+      accent: "from-rose-500/80 to-pink-400/70",
+    },
+  ] as const;
+  const activePercent = overview?.totalAccounts
+    ? Math.round((overview.activeAccounts / overview.totalAccounts) * 100)
+    : 0;
+  const attentionItems = [
+    {
+      label: "Payments awaiting review",
+      value: overview?.pendingPayments ?? null,
+      icon: CreditCard,
+    },
+    {
+      label: "Trials ending within 7 days",
+      value: overview?.expiringTrials ?? null,
+      icon: Clock3,
+    },
+    {
+      label: "Accounts near message limit",
+      value: overview?.atSoftUsageLimit ?? null,
+      icon: AlertTriangle,
+    },
+  ] as const;
+  const attentionCount = attentionItems.reduce(
+    (total, item) => total + (item.value ?? 0),
+    0,
+  );
+  const adminTabs = [
+    { value: "overview", label: "Overview", icon: LayoutDashboard },
+    { value: "customers", label: "Customers", icon: Users },
+    { value: "staff", label: "Staff", icon: UserCog },
+    { value: "payments", label: "Payments", icon: CreditCard },
+    { value: "plans", label: "Plans", icon: Building2 },
+    { value: "audit", label: "Audit log", icon: FileClock },
+  ] as const;
+
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Super Admin</h1>
-          <p className="text-sm text-muted-foreground">Platform, customer, payment and staff operations</p>
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-6">
+      <section className="relative isolate overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 px-5 py-6 text-white shadow-xl md:px-8 md:py-8">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-32 -z-10 size-80 rounded-full bg-blue-500/15 blur-3xl" />
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex items-start gap-4">
+            <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/10 shadow-inner">
+              <ShieldCheck className="size-6 text-sky-300" />
+            </div>
+            <div>
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <p className="text-xs font-semibold tracking-[0.18em] text-sky-200/80 uppercase">
+                  Platform control center
+                </p>
+                <Badge variant="outline" className="border-white/15 bg-white/5 text-slate-200">
+                  <Shield className="mr-1 size-3" />
+                  Owner controlled
+                </Badge>
+              </div>
+              <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">
+                Super Admin
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300 md:text-base">
+                A clear view of platform activity, customer accounts, billing and operations.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void fetchAll()}
+              disabled={isRefreshing}
+              className="border border-white/10 bg-white/10 text-white hover:bg-white/15 hover:text-white"
+            >
+              <RefreshCw className={`mr-2 size-4 ${isRefreshing ? "animate-spin" : ""}`} />
+              Refresh data
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => router.push("/")}
+              className="text-slate-200 hover:bg-white/10 hover:text-white"
+            >
+              <ArrowLeft className="mr-2 size-4" />
+              Public site
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => router.push("/dashboard")}
+              className="text-slate-200 hover:bg-white/10 hover:text-white"
+            >
+              <LayoutDashboard className="mr-2 size-4" />
+              CRM dashboard
+            </Button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={() => router.push("/")}>
-            <ArrowLeft className="mr-1 size-4" />
-            Public site
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => router.push("/dashboard")}>
-            <LayoutDashboard className="mr-1 size-4" />
-            CRM Dashboard
-          </Button>
-          <Badge variant="outline"><Shield className="mr-1 size-3" />Owner-controlled</Badge>
+        <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 text-xs text-slate-300">
+          <span>Platform operations · customer health · billing oversight</span>
+          <span className="inline-flex items-center gap-2">
+            <span className={`size-2 rounded-full ${isRefreshing ? "animate-pulse bg-amber-300" : "bg-emerald-400"}`} />
+            {isRefreshing
+              ? "Syncing dashboard data…"
+              : lastUpdated
+                ? `Updated ${lastUpdated.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+                : "Preparing dashboard"}
+          </span>
         </div>
-      </div>
+      </section>
 
       {error && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">{error}</div>}
 
       <Tabs defaultValue="overview" className="w-full">
-        <TabsList className="grid h-auto w-full grid-cols-3 gap-1 lg:grid-cols-6">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="customers">Customers</TabsTrigger>
-          <TabsTrigger value="staff">Staff</TabsTrigger>
-          <TabsTrigger value="payments">Payments</TabsTrigger>
-          <TabsTrigger value="plans">Plans</TabsTrigger>
-          <TabsTrigger value="audit">Audit</TabsTrigger>
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-1.5 rounded-xl border border-border/70 bg-card p-1.5 sm:grid-cols-3 lg:grid-cols-6">
+          {adminTabs.map(({ value, label, icon: Icon }) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="min-w-0 justify-center gap-2 rounded-lg px-2 py-2.5"
+            >
+              <Icon className="size-4" />
+              <span className="truncate">{label}</span>
+            </TabsTrigger>
+          ))}
         </TabsList>
 
-        <TabsContent value="overview" className="space-y-4 pt-4">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {([
-              ["Total accounts", overview?.totalAccounts ?? 0, Users],
-              ["Active", overview?.activeAccounts ?? 0, Activity],
-              ["Pending payments", overview?.pendingPayments ?? 0, CreditCard],
-              ["Soft usage alerts", overview?.atSoftLimit ?? 0, Pause],
-            ] as const).map(([label, value, Icon]) => (
-              <Card key={String(label)}>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardDescription>{String(label)}</CardDescription>
-                  <Icon className="size-4 text-muted-foreground" />
-                </CardHeader>
-                <CardContent><p className="text-3xl font-bold">{String(value)}</p></CardContent>
+        <TabsContent value="overview" className="space-y-5 pt-4">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {metricCards.map(({ label, value, note, icon: Icon, iconStyle, accent }) => (
+              <Card key={label} className="group relative overflow-hidden border-border/70 shadow-sm transition-shadow hover:shadow-md">
+                <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${accent}`} />
+                <CardContent className="flex items-start justify-between gap-4 p-5 pt-6">
+                  <div className="min-w-0">
+                    <CardDescription className="font-medium">{label}</CardDescription>
+                    <p className="mt-3 text-3xl font-semibold tracking-tight tabular-nums">
+                      {value === null ? "—" : value.toLocaleString()}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">{note}</p>
+                  </div>
+                  <div className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${iconStyle}`}>
+                    <Icon className="size-5" />
+                  </div>
+                </CardContent>
               </Card>
             ))}
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
+            <Card className="border-border/70 shadow-sm">
+              <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+                <div>
+                  <CardTitle className="text-base">Account activity</CardTitle>
+                  <CardDescription className="mt-1">Current customer account status at a glance.</CardDescription>
+                </div>
+                <Badge variant="secondary">
+                  {overview ? `${activePercent}% active` : "Loading"}
+                </Badge>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                <div className="grid grid-cols-3 gap-3">
+                  {([
+                    ["Active", overview?.activeAccounts, "text-emerald-600 dark:text-emerald-400"],
+                    ["Paused", overview?.pausedAccounts, "text-amber-600 dark:text-amber-400"],
+                    ["Banned", overview?.bannedAccounts, "text-rose-600 dark:text-rose-400"],
+                  ] as const).map(([label, value, tone]) => (
+                    <div key={label} className="rounded-xl border border-border/70 bg-muted/30 p-3">
+                      <p className="text-xs text-muted-foreground">{label}</p>
+                      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone}`}>
+                        {value === undefined ? "—" : value.toLocaleString()}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Active accounts</span>
+                    <span>
+                      {overview
+                        ? `${overview.activeAccounts.toLocaleString()} of ${overview.totalAccounts.toLocaleString()}`
+                        : "Loading account totals"}
+                    </span>
+                  </div>
+                  <div
+                    className="h-2 overflow-hidden rounded-full bg-muted"
+                    role="progressbar"
+                    aria-label="Active accounts"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={overview ? activePercent : 0}
+                  >
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-[width] duration-500"
+                      style={{ width: `${overview ? activePercent : 0}%` }}
+                    />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-border/70 shadow-sm">
+              <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+                <div>
+                  <CardTitle className="text-base">Needs attention</CardTitle>
+                  <CardDescription className="mt-1">Items that may need an administrator’s review.</CardDescription>
+                </div>
+                {overview && (
+                  <Badge variant={attentionCount > 0 ? "outline" : "secondary"}>
+                    {attentionCount > 0 ? `${attentionCount} to review` : "All clear"}
+                  </Badge>
+                )}
+              </CardHeader>
+              <CardContent className="space-y-1">
+                {attentionItems.map(({ label, value, icon: Icon }) => (
+                  <div key={label} className="flex items-center justify-between gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-muted/50">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${value && value > 0 ? "bg-amber-500/10 text-amber-600 dark:text-amber-400" : "bg-muted text-muted-foreground"}`}>
+                        <Icon className="size-4" />
+                      </span>
+                      <span className="truncate text-sm">{label}</span>
+                    </div>
+                    <span className="font-semibold tabular-nums">{value === null ? "—" : value.toLocaleString()}</span>
+                  </div>
+                ))}
+                {overview && attentionCount === 0 && (
+                  <p className="flex items-center gap-2 px-2 pt-2 text-xs text-muted-foreground">
+                    <CheckCircle2 className="size-4 text-emerald-500" />
+                    No pending payments, expiring trials or usage alerts.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
           </div>
         </TabsContent>
 
@@ -471,17 +700,38 @@ export default function AdminDashboardPage() {
                   ].some((value) => value?.toLowerCase().includes(query));
                 })
                 .map((account) => {
+                const messagesUsed = Math.max(0, account.messages_used_this_period ?? 0);
+                const messageLimit = Math.max(0, account.message_quota_limit ?? 0);
+                const messagesRemaining = Math.max(0, messageLimit - messagesUsed);
                 const usage = account.message_quota_limit > 0
-                  ? Math.round(account.messages_used_this_period / account.message_quota_limit * 100)
+                  ? Math.round(messagesUsed / messageLimit * 100)
                   : 0;
+                const planStatusLabels: Record<AccountRow["billing_status"], string> = {
+                  active: "Active",
+                  trial: "Trial",
+                  pending_review: "Payment pending review",
+                  expired: "Expired",
+                  banned: "Banned",
+                  paused: "Paused",
+                  quota_exceeded: "Message limit reached",
+                };
+                const validUntilLabel = account.billing_status === "active"
+                  ? "Subscription ends"
+                  : account.billing_status === "trial"
+                    ? "Trial ends"
+                    : "Access ended";
                 return (
                   <div key={account.id} className="grid gap-3 rounded-lg border border-border p-4 lg:grid-cols-[1fr_180px_180px_auto] lg:items-center">
                     <div>
                       <p className="font-semibold text-foreground">{account.name}</p>
-                      <p className="text-xs text-muted-foreground">{account.current_plan_name ?? "No plan"} · {account.messages_used_this_period}/{account.message_quota_limit} messages ({usage}%)</p>
+                      <p className="text-xs text-muted-foreground">
+                        {account.current_plan_name ?? "No plan"} · {messagesUsed.toLocaleString()} used / {messageLimit.toLocaleString()} messages · {messagesRemaining.toLocaleString()} remaining ({usage}%)
+                      </p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {account.owner_email ?? "No owner email"}
-                        {account.whatsapp_phone ? ` · WhatsApp ${account.whatsapp_phone}` : " · WhatsApp not connected"}
+                        {account.whatsapp_phone
+                          ? ` · WhatsApp ${account.whatsapp_phone}${account.whatsapp_number_count > 1 ? ` +${account.whatsapp_number_count - 1} more` : ""}`
+                          : " · WhatsApp not connected"}
                       </p>
                     </div>
                     <div>
@@ -490,7 +740,10 @@ export default function AdminDashboardPage() {
                         : account.is_paused ? <Badge variant="outline">Paused</Badge>
                         : <Badge>Active</Badge>}
                     </div>
-                    <div className="text-xs text-muted-foreground">Trial ends {new Date(account.trial_ends_at).toLocaleDateString()}</div>
+                    <div className="text-xs text-muted-foreground">
+                      <p>Plan {planStatusLabels[account.billing_status]}</p>
+                      <p>{validUntilLabel} {new Date(account.billing_valid_until).toLocaleDateString()}</p>
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" onClick={() => impersonate(account)}><Eye className="mr-1 size-3" />Open</Button>
                       <Button size="sm" variant="outline" onClick={() => openAssignPlan(account)}>Assign plan</Button>
@@ -552,7 +805,7 @@ export default function AdminDashboardPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="font-semibold">{plan.name}</p>
-                    <p className="text-xs text-muted-foreground">৳{plan.price_bdt} · {plan.message_limit.toLocaleString()} messages · {plan.days} days</p>
+                    <p className="text-xs text-muted-foreground">৳{plan.price_bdt} · {plan.message_limit.toLocaleString()} messages · {plan.whatsapp_number_limit} WhatsApp numbers · {plan.days} days</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge>{plan.is_active ? "Active" : "Hidden"}</Badge>
@@ -604,6 +857,7 @@ export default function AdminDashboardPage() {
                 <div className="space-y-1"><Label>Validity (days)</Label><Input type="number" value={planDraft.days} onChange={(e) => setPlanDraft({ ...planDraft, days: e.target.value })} /></div>
               </div>
               <div className="space-y-1"><Label>Message limit</Label><Input type="number" value={planDraft.messageLimit} onChange={(e) => setPlanDraft({ ...planDraft, messageLimit: e.target.value })} /></div>
+              <div className="space-y-1"><Label>WhatsApp number limit</Label><Input type="number" min={1} step={1} value={planDraft.whatsappNumberLimit} onChange={(e) => setPlanDraft({ ...planDraft, whatsappNumberLimit: e.target.value })} /></div>
               <div className="space-y-2">
                 <Label>Included features</Label>
                 <div className="grid max-h-52 grid-cols-1 gap-2 overflow-y-auto rounded-lg border border-border p-3 sm:grid-cols-2">

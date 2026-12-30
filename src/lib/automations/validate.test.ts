@@ -208,6 +208,27 @@ describe("validateStepsForActivation", () => {
 });
 
 describe("validateTriggerForActivation", () => {
+  it("accepts valid Meta channel and public-comment filters", () => {
+    expect(
+      validateTriggerForActivation("keyword_match", {
+        keywords: ["price"],
+        channel_platform: "instagram",
+        thread_type: "comment",
+      }),
+    ).toEqual([]);
+  });
+
+  it("rejects unsupported message filters", () => {
+    const issues = validateTriggerForActivation("new_message_received", {
+      channel_platform: "telegram",
+      thread_type: "group",
+    });
+    expect(issues.map((issue) => issue.path)).toEqual([
+      "trigger.channel_platform",
+      "trigger.thread_type",
+    ]);
+  });
+
   it("accepts a valid keyword_match config", () => {
     expect(
       validateTriggerForActivation("keyword_match", {

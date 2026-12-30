@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -16,6 +16,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { MessageSquare, UsersRound } from "lucide-react";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 
 // `useSearchParams` opts the component out of static prerendering
 // unless it sits under a Suspense boundary. We split the form into
@@ -42,21 +43,52 @@ function LoginPageInner() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaRef = useRef<TurnstileInstance | null>(null);
   const supabase = createClient();
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+  const [turnstileEnabled, setTurnstileEnabled] = useState(true);
+
+  useEffect(() => {
+    setTurnstileEnabled(window.location.hostname !== "sms.unfairsujon.shop");
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (turnstileEnabled && turnstileSiteKey && !captchaToken) {
+      setError("Please complete the human verification");
+      return;
+    }
     setLoading(true);
+
+    if (turnstileEnabled && captchaToken) {
+      const captchaResult = await fetch("/api/auth/verify-turnstile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: captchaToken }),
+      });
+      if (!captchaResult.ok) {
+        const payload = await captchaResult.json().catch(() => ({}));
+        setError(payload?.error || "Human verification failed");
+        setLoading(false);
+        captchaRef.current?.reset();
+        setCaptchaToken(null);
+        return;
+      }
+    }
 
     const { error } = await supabase.auth.signInWithPassword({
       email,
       password,
+      ...(captchaToken ? { options: { captchaToken } } : {}),
     });
 
     if (error) {
       setError(error.message);
       setLoading(false);
+      captchaRef.current?.reset();
+      setCaptchaToken(null);
       return;
     }
 
@@ -70,7 +102,7 @@ function LoginPageInner() {
     // reload the invite-accept flow already uses in join/[token].
     const destination = inviteToken
       ? `/join/${encodeURIComponent(inviteToken)}`
-      : "/dashboard";
+      : "/inbox";
     window.location.href = destination;
   };
 
@@ -144,9 +176,20 @@ function LoginPageInner() {
               />
             </div>
 
+            {turnstileEnabled && turnstileSiteKey && (
+              <Turnstile
+                ref={captchaRef}
+                siteKey={turnstileSiteKey}
+                onSuccess={setCaptchaToken}
+                onExpire={() => setCaptchaToken(null)}
+                onError={() => setCaptchaToken(null)}
+                options={{ theme: "dark", size: "flexible" }}
+              />
+            )}
+
             <Button
               type="submit"
-              disabled={loading}
+              disabled={loading || (turnstileEnabled && !!turnstileSiteKey && !captchaToken)}
               className="mt-2 h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
               {loading ? t('signingIn') : t('signIn')}

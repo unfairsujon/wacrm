@@ -267,16 +267,28 @@ export async function sendMessageToConversation(
   }
 
   // WhatsApp config, account-scoped.
-  const { data: config, error: configError } = await db
+  let configQuery = db
     .from('whatsapp_config')
     .select('*')
-    .eq('account_id', accountId)
-    .single();
+    .eq('account_id', accountId);
+  if (conversation.whatsapp_phone_number_id) {
+    configQuery = configQuery.eq(
+      'phone_number_id',
+      conversation.whatsapp_phone_number_id
+    );
+  } else {
+    configQuery = configQuery
+      .order('created_at', { ascending: true })
+      .limit(1);
+  }
+  const { data: config, error: configError } = await configQuery.maybeSingle();
 
   if (configError || !config) {
     throw new SendMessageError(
       'whatsapp_not_configured',
-      'WhatsApp not configured. Please set up your WhatsApp integration first.',
+      conversation.whatsapp_phone_number_id
+        ? 'The WhatsApp number assigned to this conversation is no longer connected.'
+        : 'WhatsApp not configured. Please set up your WhatsApp integration first.',
       400
     );
   }

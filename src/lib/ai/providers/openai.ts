@@ -26,6 +26,7 @@ interface OpenAiResponse {
  */
 export async function generateOpenAi(args: ProviderArgs): Promise<ProviderResult> {
   const { apiKey, model, systemPrompt, messages, timeoutMs } = args
+  const maxOutputTokens = args.maxOutputTokens ?? MAX_OUTPUT_TOKENS
   const label = args.providerLabel ?? 'OpenAI'
   const url = `${(args.baseUrl ?? DEFAULT_BASE).replace(/\/+$/, '')}/chat/completions`
   // Native OpenAI wants max_completion_tokens; most compatible gateways
@@ -47,8 +48,8 @@ export async function generateOpenAi(args: ProviderArgs): Promise<ProviderResult
           ...mergeConsecutive(messages),
         ],
         ...(isNativeOpenAi
-          ? { max_completion_tokens: MAX_OUTPUT_TOKENS }
-          : { max_tokens: MAX_OUTPUT_TOKENS }),
+          ? { max_completion_tokens: maxOutputTokens }
+          : { max_tokens: maxOutputTokens }),
       }),
       signal: AbortSignal.timeout(timeoutMs),
     })

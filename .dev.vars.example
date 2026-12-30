@@ -1,1 +1,8 @@
 NEXTJS_ENV=development
+# Keep the replacement Google Gemini key server-side. Never use NEXT_PUBLIC_.
+# GEMINI_API_KEY=replace-with-a-new-Google-AI-Studio-key
+TURNSTILE_SECRET_KEY=replace-with-the-turnstile-secret-key
+# Set these VAPID values to test browser and installed-PWA push notifications.
+# VAPID_PUBLIC_KEY=your-vapid-public-key
+# VAPID_PRIVATE_KEY=your-vapid-private-key
+# VAPID_SUBJECT=mailto:admin@your-domain.example

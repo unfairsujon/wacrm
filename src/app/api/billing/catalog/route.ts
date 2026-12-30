@@ -10,7 +10,7 @@ export async function GET() {
     const [plansResult, settingsResult] = await Promise.all([
       admin
         .from("subscription_plans")
-        .select("id,name,slug,price_bdt,message_limit,days,features,is_active,sort_order")
+        .select("id,name,slug,price_bdt,message_limit,whatsapp_number_limit,days,features,is_active,sort_order")
         .eq("is_active", true)
         .order("sort_order", { ascending: true }),
       admin
@@ -26,13 +26,14 @@ export async function GET() {
       (settingsResult.data ?? []).map((row: { key: string; value: string }) => [row.key, row.value]),
     );
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       plans: (plansResult.data ?? []).map((plan: {
         id: string;
         slug: string;
         name: string;
         price_bdt: number;
         message_limit: number;
+        whatsapp_number_limit: number;
         days: number;
         features: string[] | null;
       }) => ({
@@ -41,6 +42,7 @@ export async function GET() {
         name: plan.name,
         priceBdt: plan.price_bdt,
         messageLimit: plan.message_limit,
+        whatsappNumberLimit: plan.whatsapp_number_limit,
         days: plan.days,
         features: plan.features ?? [],
       })),
@@ -51,6 +53,8 @@ export async function GET() {
         .filter((value) => value === "bkash" || value === "nagad"),
       currency: settings.currency ?? "BDT",
     });
+    response.headers.set("Cache-Control", "no-store, max-age=0");
+    return response;
   } catch (err) {
     return toErrorResponse(err);
   }

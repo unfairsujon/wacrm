@@ -28,7 +28,7 @@ import {
  * rather than a generic error toast. The combined `live` flag is
  * what the UI badges on.
  */
-export async function GET() {
+export async function GET(request: Request) {
   const supabase = await createClient()
   const {
     data: { user },
@@ -38,9 +38,8 @@ export async function GET() {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  // whatsapp_config is one-row-per-account post-017. Resolve the
-  // caller's account_id so a teammate who joined an existing account
-  // sees the same registration state as the admin who set it up.
+  // Resolve the caller's account_id so account members share the same
+  // WhatsApp connection state.
   const { data: profile } = await supabase
     .from('profiles')
     .select('account_id')
@@ -55,12 +54,25 @@ export async function GET() {
     })
   }
 
-  const { data: config } = await supabase
+  const configId = new URL(request.url).searchParams.get('config_id')
+  let configQuery = supabase
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', accountId)
-    .maybeSingle()
+  if (configId) {
+    configQuery = configQuery.eq('id', configId)
+  } else {
+    configQuery = configQuery.order('created_at', { ascending: true }).limit(1)
+  }
+  const { data: config, error: configError } = await configQuery.maybeSingle()
 
+  if (configError) {
+    console.error('WhatsApp registration config lookup failed:', configError)
+    return NextResponse.json(
+      { live: false, checks: { config_exists: false }, message: 'Failed to load WhatsApp configuration.' },
+      { status: 500 },
+    )
+  }
   if (!config) {
     return NextResponse.json({
       live: false,

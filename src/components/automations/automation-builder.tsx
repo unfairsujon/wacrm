@@ -149,6 +149,12 @@ const TRIGGER_OPTIONS: { value: AutomationTriggerType }[] = [
   { value: "time_based" },
 ]
 
+const MESSAGE_TRIGGER_TYPES: AutomationTriggerType[] = [
+  "new_message_received",
+  "first_inbound_message",
+  "keyword_match",
+]
+
 function cid(): string {
   return (
     "c_" +
@@ -888,9 +894,81 @@ function TriggerCard({
                 </p>
               </div>
             )}
+            {MESSAGE_TRIGGER_TYPES.includes(type) && (
+              <MessageEventFilters
+                config={config}
+                onChange={onConfigChange}
+                t={t}
+              />
+            )}
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+function MessageEventFilters({
+  config,
+  onChange,
+  t,
+}: {
+  config: Record<string, unknown>
+  onChange: (config: Record<string, unknown>) => void
+  t: ReturnType<typeof useTranslations>
+}) {
+  const channel =
+    config.channel_platform === "facebook" ||
+    config.channel_platform === "instagram"
+      ? config.channel_platform
+      : "all"
+  const threadType =
+    config.thread_type === "message" || config.thread_type === "comment"
+      ? config.thread_type
+      : "all"
+
+  function updateFilter(key: "channel_platform" | "thread_type", value: string) {
+    const next = { ...config }
+    if (value === "all") {
+      delete next[key]
+    } else {
+      next[key] = value
+    }
+    onChange(next)
+  }
+
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <label className="block text-xs font-medium text-muted-foreground">
+        {t("eventScope")}
+      </label>
+      <select
+        aria-label={t("channelFilter")}
+        value={channel}
+        onChange={(event) =>
+          updateFilter("channel_platform", event.target.value)
+        }
+        className="w-full rounded-md border border-border bg-muted px-2 py-1.5 text-sm text-foreground focus:border-primary focus:outline-none"
+      >
+        <option value="all">{t("allChannels")}</option>
+        <option value="facebook">{t("facebookChannel")}</option>
+        <option value="instagram">{t("instagramChannel")}</option>
+      </select>
+      <select
+        aria-label={t("threadFilter")}
+        value={threadType}
+        onChange={(event) => updateFilter("thread_type", event.target.value)}
+        className="w-full rounded-md border border-border bg-muted px-2 py-1.5 text-sm text-foreground focus:border-primary focus:outline-none"
+      >
+        <option value="all">{t("allMessageTypes")}</option>
+        <option value="message">{t("privateMessagesOnly")}</option>
+        <option value="comment">{t("publicCommentsOnly")}</option>
+      </select>
+      {threadType === "comment" ? (
+        <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-[11px] leading-relaxed text-muted-foreground">
+          {t("publicCommentAutomationHint")}
+        </p>
+      ) : null}
     </div>
   )
 }

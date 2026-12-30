@@ -25,11 +25,11 @@ major_version = 17
 
 [auth]
 enabled = true
-site_url = "https://unfairchart-crm-app.unfairsujon.workers.dev"
+site_url = "https://unfairchart.online"
 additional_redirect_urls = [
   "http://localhost:3000",
   "http://127.0.0.1:3000",
-  "https://unfairchart-crm-app.unfairsujon.workers.dev",
-  "https://unfairchart-crm-app.unfairsujon.workers.dev/auth/callback",
-  "https://unfairchart-crm-app.unfairsujon.workers.dev/reset-password",
+  "https://unfairchart.online",
+  "https://unfairchart.online/auth/callback",
+  "https://unfairchart.online/reset-password",
 ]

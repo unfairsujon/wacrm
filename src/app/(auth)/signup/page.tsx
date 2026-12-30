@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/card";
 import { isDisposableEmail } from "@/lib/auth/disposable-email";
 import { CheckCircle, UsersRound } from "lucide-react";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 
 // `useSearchParams` opts the component out of static prerendering
 // unless wrapped in Suspense — same pattern as /login.
@@ -43,7 +44,15 @@ function SignupPageInner() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaRef = useRef<TurnstileInstance | null>(null);
   const supabase = createClient();
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+  const [turnstileEnabled, setTurnstileEnabled] = useState(true);
+
+  useEffect(() => {
+    setTurnstileEnabled(window.location.hostname !== "sms.unfairsujon.shop");
+  }, []);
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,7 +73,28 @@ function SignupPageInner() {
       return;
     }
 
+    if (turnstileEnabled && turnstileSiteKey && !captchaToken) {
+      setError("Please complete the human verification");
+      return;
+    }
+
     setLoading(true);
+
+    if (captchaToken) {
+      const captchaResult = await fetch("/api/auth/verify-turnstile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: captchaToken }),
+      });
+      if (!captchaResult.ok) {
+        const payload = await captchaResult.json().catch(() => ({}));
+        setError(payload?.error || "Human verification failed");
+        setLoading(false);
+        captchaRef.current?.reset();
+        setCaptchaToken(null);
+        return;
+      }
+    }
 
     // If we have an invite token, point Supabase's verification
     // email back at the join page so the user can accept after
@@ -82,12 +112,15 @@ function SignupPageInner() {
           full_name: fullName,
         },
         ...(emailRedirectTo ? { emailRedirectTo } : {}),
+        ...(captchaToken ? { captchaToken } : {}),
       },
     });
 
     if (error) {
       setError(error.message);
       setLoading(false);
+      captchaRef.current?.reset();
+      setCaptchaToken(null);
       return;
     }
 
@@ -225,9 +258,20 @@ function SignupPageInner() {
               />
             </div>
 
+            {turnstileEnabled && turnstileSiteKey && (
+              <Turnstile
+                ref={captchaRef}
+                siteKey={turnstileSiteKey}
+                onSuccess={setCaptchaToken}
+                onExpire={() => setCaptchaToken(null)}
+                onError={() => setCaptchaToken(null)}
+                options={{ theme: "dark", size: "flexible" }}
+              />
+            )}
+
             <Button
               type="submit"
-              disabled={loading}
+              disabled={loading || (turnstileEnabled && !!turnstileSiteKey && !captchaToken)}
               className="mt-2 h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
               {loading ? "Creating account..." : "Create account"}

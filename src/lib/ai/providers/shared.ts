@@ -11,6 +11,8 @@ export interface ProviderArgs {
   /** Chat-completions base URL for OpenAI-compatible providers. */
   baseUrl?: string
   model: string
+  /** Per-request response cap; defaults to the assistant-wide limit. */
+  maxOutputTokens?: number
   systemPrompt: string
   messages: ChatMessage[]
   timeoutMs: number

@@ -1,4 +1,4 @@
-import type { Conversation, Contact, Tag } from "@/types";
+import type { Conversation, Contact, ConversationStatus, Tag } from "@/types";
 
 /**
  * Conversation select that embeds the contact plus its tags, so the Inbox
@@ -8,6 +8,46 @@ import type { Conversation, Contact, Tag } from "@/types";
  */
 export const CONVERSATION_SELECT =
   "*, contact:contacts(*, contact_tags(tags(*)))";
+
+export type InboxFilter = ConversationStatus | "all" | "unread";
+
+export type InboxFilterCounts = Record<InboxFilter, number>;
+
+export function countInboxConversations(
+  conversations: readonly Conversation[],
+): InboxFilterCounts {
+  const counts: InboxFilterCounts = {
+    all: conversations.length,
+    unread: 0,
+    open: 0,
+    pending: 0,
+    closed: 0,
+  };
+
+  for (const conversation of conversations) {
+    counts[conversation.status] += 1;
+    if (conversation.unread_count > 0) counts.unread += 1;
+  }
+
+  return counts;
+}
+
+export function getContactPhoneLabel(
+  contact: Pick<Contact, "phone"> | null | undefined,
+  fallback: string,
+): string {
+  const phone = contact?.phone?.trim();
+  if (!phone) return fallback;
+  return /^\d{7,15}$/.test(phone) ? `+${phone}` : phone;
+}
+
+export function getContactDisplayName(
+  contact: Pick<Contact, "name" | "phone"> | null | undefined,
+  fallback: string,
+): string {
+  const name = contact?.name?.trim();
+  return name || getContactPhoneLabel(contact, fallback);
+}
 
 /** Raw shape returned by {@link CONVERSATION_SELECT} before flattening. */
 type RawContact = Contact & { contact_tags?: { tags: Tag | null }[] };
