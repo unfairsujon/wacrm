@@ -72,6 +72,14 @@ export async function GET(request: Request) {
     }
   }
 
+  const staleBefore = new Date(Date.now() - 30_000).toISOString()
+  await admin
+    .from('ai_reply_queue')
+    .update({ status: 'pending' })
+    .eq('status', 'processing')
+    .is('processed_at', null)
+    .lte('created_at', staleBefore)
+
   const aiReplies = await processDueAiReplies(admin)
   if (error) {
     return NextResponse.json(
