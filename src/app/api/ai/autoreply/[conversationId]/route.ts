@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
+import { logAutomationError } from '@/lib/logs/automation-logger'
 
 type Params = { params: Promise<{ conversationId: string }> }
 
@@ -53,6 +54,10 @@ export async function POST(request: Request, { params }: Params) {
       .maybeSingle()
     if (convErr) {
       console.error('[ai/autoreply] conversation lookup error:', convErr)
+      await logAutomationError(supabase, accountId, convErr, {
+        context: 'autoreply-lookup',
+        conversationId
+      })
       return NextResponse.json(
         { error: 'Failed to load conversation' },
         { status: 500 },
@@ -75,11 +80,6 @@ export async function POST(request: Request, { params }: Params) {
       // the bot muted and make "Resume AI" a no-op. This is the explicit
       // choice to let the bot own the thread again.
       update.assigned_agent_id = null
-      // Give the bot a fresh reply budget on this thread. This is a
-      // deliberate, manual, rate-limited action (not automatable), so it
-      // can't be used to bypass the per-conversation cap at scale — it's
-      // a human choosing to re-engage the assistant.
-      update.ai_reply_count = 0
       update.ai_handoff_summary = null
     }
 
@@ -90,6 +90,11 @@ export async function POST(request: Request, { params }: Params) {
       .eq('account_id', accountId)
     if (upErr) {
       console.error('[ai/autoreply] update error:', upErr)
+      await logAutomationError(supabase, accountId, upErr, {
+        context: 'autoreply-update',
+        conversationId,
+        paused
+      })
       return NextResponse.json(
         { error: 'Failed to update conversation' },
         { status: 500 },
