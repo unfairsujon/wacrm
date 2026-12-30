@@ -162,17 +162,36 @@ export default async function PublicBrandWebsitePage({
     );
   }
 
-  const { data: products } = await admin
-    .from("products")
-    .select("id, name, description, price, currency, image_url")
-    .eq("account_id", website.account_id)
-    .order("created_at", { ascending: false })
-    .limit(24);
+  const [{ data: products }, { data: waConfig }] = await Promise.all([
+    admin
+      .from("products")
+      .select("id, name, description, price, currency, image_url")
+      .eq("account_id", website.account_id)
+      .order("created_at", { ascending: false })
+      .limit(24),
+    admin
+      .from("whatsapp_config")
+      .select("display_phone_number")
+      .eq("account_id", website.account_id)
+      .not("display_phone_number", "is", null)
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+  ]);
 
   const style = ACCENT_STYLES[website.accent_color] ?? ACCENT_STYLES.emerald;
   const meta = CATEGORY_LABELS[website.category] ?? CATEGORY_LABELS.online_business;
-  const cleanPhone = website.whatsapp_number.replace(/[^\d]/g, "");
+  const effectivePhone =
+    website.whatsapp_number?.trim() ||
+    waConfig?.display_phone_number?.trim() ||
+    "";
+  const cleanPhone = effectivePhone.replace(/[^\d]/g, "");
   const whatsappBaseUrl = cleanPhone ? `https://wa.me/${cleanPhone}` : null;
+  const whatsappChatUrl = whatsappBaseUrl
+    ? `${whatsappBaseUrl}?text=${encodeURIComponent(
+        `Hi ${website.brand_name}, I saw your website and would like to know more.`
+      )}`
+    : null;
   const ctaText = website.hero_cta_text?.trim() || meta.ctaLabel;
 
   const CategoryIcon =
@@ -215,9 +234,9 @@ export default async function PublicBrandWebsitePage({
             {website.brand_name}
           </span>
         </div>
-        {whatsappBaseUrl && (
+        {whatsappChatUrl && (
           <a
-            href={whatsappBaseUrl}
+            href={whatsappChatUrl}
             target="_blank"
             rel="noopener noreferrer"
             className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition ${style.button}`}
@@ -259,10 +278,10 @@ export default async function PublicBrandWebsitePage({
                 {website.description}
               </p>
             )}
-            {whatsappBaseUrl && (
+            {whatsappChatUrl && (
               <div className="mt-8 flex flex-wrap gap-3">
                 <a
-                  href={whatsappBaseUrl}
+                  href={whatsappChatUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={`inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold shadow-lg transition ${style.button}`}
@@ -359,8 +378,19 @@ export default async function PublicBrandWebsitePage({
           ))}
         </section>
 
-        {(website.contact_email || website.address) && (
-          <section className="flex flex-wrap gap-6 rounded-2xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-300">
+        {(whatsappChatUrl || website.contact_email || website.address) && (
+          <section className="flex flex-wrap items-center gap-6 rounded-2xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-300">
+            {whatsappChatUrl && (
+              <a
+                href={whatsappChatUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 font-medium text-emerald-400 hover:underline"
+              >
+                <MessageCircle className="size-4" />
+                <span>WhatsApp: {effectivePhone}</span>
+              </a>
+            )}
             {website.contact_email && (
               <div className="flex items-center gap-2">
                 <Mail className="size-4 text-slate-400" />

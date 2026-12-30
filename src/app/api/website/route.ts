@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 import { computeBillingStatus } from "@/lib/billing/status";
+import { decrypt } from "@/lib/whatsapp/encryption";
+import { verifyPhoneNumber } from "@/lib/whatsapp/meta-api";
 
 const VALID_CATEGORIES = new Set(["online_business", "services", "product_shop"]);
 const VALID_ACCENTS = new Set(["emerald", "cobalt", "violet", "amber", "rose"]);
@@ -23,7 +25,7 @@ export async function GET() {
     const ctx = await requireRole("viewer");
     const admin = supabaseAdmin();
 
-    const [{ data: website, error }, { data: account }, { data: waConfig }] = await Promise.all([
+    const [{ data: website, error }, { data: account }, { data: waConfigs }] = await Promise.all([
       admin
         .from("account_websites")
         .select("*")
@@ -38,14 +40,37 @@ export async function GET() {
         .maybeSingle(),
       admin
         .from("whatsapp_config")
-        .select("display_phone_number")
+        .select("id, phone_number_id, access_token, display_phone_number")
         .eq("account_id", ctx.accountId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+        .order("created_at", { ascending: true }),
     ]);
 
     if (error) throw error;
+
+    let connectedWhatsappNumber =
+      (waConfigs ?? []).find((c) => c.display_phone_number?.trim())
+        ?.display_phone_number?.trim() ?? "";
+
+    if (!connectedWhatsappNumber && waConfigs && waConfigs.length > 0) {
+      const first = waConfigs[0];
+      if (first.phone_number_id && first.access_token) {
+        try {
+          const info = await verifyPhoneNumber({
+            phoneNumberId: first.phone_number_id,
+            accessToken: decrypt(first.access_token),
+          });
+          if (info.display_phone_number) {
+            connectedWhatsappNumber = info.display_phone_number.trim();
+            await admin
+              .from("whatsapp_config")
+              .update({ display_phone_number: connectedWhatsappNumber })
+              .eq("id", first.id);
+          }
+        } catch {
+          // Ignore Meta API errors here
+        }
+      }
+    }
 
     const billing = account
       ? computeBillingStatus({ account, hasPendingSubmission: false })
@@ -58,7 +83,7 @@ export async function GET() {
       isSubscriptionActive,
       billingStatus: billing?.status ?? "expired",
       accountName: account?.name ?? "",
-      connectedWhatsappNumber: waConfig?.display_phone_number ?? "",
+      connectedWhatsappNumber,
     });
   } catch (err) {
     return toErrorResponse(err);
