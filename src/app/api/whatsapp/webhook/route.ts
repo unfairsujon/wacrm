@@ -994,10 +994,14 @@ async function processMessage(
     }).catch((err) => console.error('[push] inbound notification failed:', err)),
   )
 
-  // Queue eligible plain-text messages for AI after the human-response
+  // Queue eligible plain-text or audio messages for AI after the human-response
   // window. Flows win over the LLM; active message automations are checked
   // again by the queue worker before it generates a reply.
-  if (!flowConsumed && !interactiveReplyId && inboundText.trim()) {
+  if (
+    !flowConsumed &&
+    !interactiveReplyId &&
+    (inboundText.trim() || (contentType === 'audio' && Boolean(mediaUrl)))
+  ) {
     const inboundCreatedAt = new Date(
       parseInt(message.timestamp, 10) * 1000
     ).toISOString()

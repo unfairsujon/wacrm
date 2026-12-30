@@ -1,15 +1,19 @@
 import { supabaseAdmin } from './admin-client';
-import { loadAiConfig } from './config';
+import { getPlatformGeminiApiKey, loadAiConfig } from './config';
 import { buildConversationContext } from './context';
 import { retrieveKnowledge } from './knowledge';
 import { generateReply } from './generate';
-import { buildSystemPrompt } from './defaults';
+import { AI_PROVIDER_DEFAULT_MODEL, buildSystemPrompt } from './defaults';
 import { buildHandoffAcknowledgement, buildHandoffSummary } from './handoff';
 import { requiresBengaliReply } from './business-profile';
+import { transcribeGeminiAudio } from './providers/gemini';
 import { logAiUsage } from './usage';
 import { latestUserMessage } from './query';
 import { engineSendText } from '@/lib/flows/meta-send';
 import { sendChannelAiReply } from '@/lib/channels/server';
+import { getWhatsAppConfigForAccount } from '@/lib/whatsapp/account-config';
+import { decrypt } from '@/lib/whatsapp/encryption';
+import { downloadMedia, getMediaUrl } from '@/lib/whatsapp/meta-api';
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -101,6 +105,12 @@ export async function dispatchInboundToAiReply(
       return 'skipped';
     }
 
+    await transcribeInboundAudioMessages(db, {
+      accountId,
+      conversationId,
+      config,
+    });
+
     const messages = await buildConversationContext(db, conversationId);
     if (messages.length === 0) return 'skipped';
 
@@ -112,11 +122,17 @@ export async function dispatchInboundToAiReply(
       latestUserMessage(messages)
     );
 
-    const systemPrompt = buildSystemPrompt({
+    const hasVoiceInput = messages[messages.length - 1]?.content.startsWith(
+      '[Voice message]:'
+    );
+    const basePrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
     });
+    const systemPrompt = hasVoiceInput
+      ? `${basePrompt}\n\nThe customer sent a voice/audio message (transcribed above). Listen to what they asked and reply clearly and helpfully in Bengali (বাংলা).`
+      : basePrompt;
 
     let generated: Awaited<ReturnType<typeof generateReply>> | null = null;
     try {
@@ -396,4 +412,133 @@ async function isStillUnansweredLatestInbound(
   if (replyError) throw replyError;
 
   return !reply;
+}
+
+const WHATSAPP_MEDIA_PROXY_PREFIX = '/api/whatsapp/media/';
+const MAX_INBOUND_AUDIO_BYTES = 8 * 1024 * 1024;
+
+async function fetchInboundAudioBytes(
+  db: ReturnType<typeof supabaseAdmin>,
+  accountId: string,
+  conversationId: string,
+  mediaUrl: string
+): Promise<{ bytes: Uint8Array; mimeType: string | null } | null> {
+  if (mediaUrl.startsWith(WHATSAPP_MEDIA_PROXY_PREFIX)) {
+    const mediaId = mediaUrl.slice(WHATSAPP_MEDIA_PROXY_PREFIX.length).trim();
+    if (!mediaId) return null;
+    const { data: waConfig } = await getWhatsAppConfigForAccount(
+      db,
+      accountId,
+      conversationId
+    );
+    if (!waConfig?.access_token) return null;
+    const accessToken = decrypt(waConfig.access_token);
+    const mediaInfo = await getMediaUrl({ mediaId, accessToken });
+    const { buffer, contentType } = await downloadMedia({
+      downloadUrl: mediaInfo.url,
+      accessToken,
+    });
+    if (buffer.byteLength === 0 || buffer.byteLength > MAX_INBOUND_AUDIO_BYTES) {
+      return null;
+    }
+    return {
+      bytes: new Uint8Array(buffer),
+      mimeType: contentType || mediaInfo.mimeType || null,
+    };
+  }
+
+  if (mediaUrl.startsWith('https://')) {
+    const res = await fetch(mediaUrl, { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) return null;
+    const buffer = await res.arrayBuffer();
+    if (buffer.byteLength === 0 || buffer.byteLength > MAX_INBOUND_AUDIO_BYTES) {
+      return null;
+    }
+    return {
+      bytes: new Uint8Array(buffer),
+      mimeType: res.headers.get('content-type'),
+    };
+  }
+
+  return null;
+}
+
+async function transcribeInboundAudioMessages(
+  db: ReturnType<typeof supabaseAdmin>,
+  args: {
+    accountId: string;
+    conversationId: string;
+    config: { provider: string; apiKey: string };
+  }
+): Promise<void> {
+  const { data: audioRows, error } = await db
+    .from('messages')
+    .select('id, content_text, media_url, media_type')
+    .eq('conversation_id', args.conversationId)
+    .eq('sender_type', 'customer')
+    .eq('content_type', 'audio')
+    .order('created_at', { ascending: false })
+    .limit(3);
+
+  if (error || !audioRows?.length) return;
+
+  const untranscribed = audioRows.filter(
+    (row: { content_text: string | null; media_url: string | null }) =>
+      !row.content_text?.trim() && Boolean(row.media_url)
+  );
+  if (untranscribed.length === 0) return;
+
+  const geminiKey =
+    args.config.provider === 'gemini'
+      ? args.config.apiKey
+      : getPlatformGeminiApiKey();
+  if (!geminiKey) {
+    console.warn(
+      '[ai auto-reply] skipping inbound audio transcription: Gemini API key not configured'
+    );
+    return;
+  }
+
+  const model = AI_PROVIDER_DEFAULT_MODEL.gemini;
+  for (const row of untranscribed) {
+    try {
+      const fetched = await fetchInboundAudioBytes(
+        db,
+        args.accountId,
+        args.conversationId,
+        row.media_url as string
+      );
+      if (!fetched) continue;
+
+      const rawMime = row.media_type || fetched.mimeType || 'audio/ogg';
+      const mimeType = rawMime.split(';', 1)[0].trim().toLowerCase() || 'audio/ogg';
+
+      const result = await transcribeGeminiAudio({
+        apiKey: geminiKey,
+        model,
+        mimeType,
+        audio: fetched.bytes,
+      });
+
+      const transcriptText = result.text.trim();
+      if (!transcriptText) continue;
+
+      await db
+        .from('messages')
+        .update({ content_text: `[Voice message]: ${transcriptText}` })
+        .eq('id', row.id)
+        .eq('conversation_id', args.conversationId);
+
+      void logAiUsage(db, {
+        accountId: args.accountId,
+        conversationId: args.conversationId,
+        mode: 'transcription',
+        provider: 'gemini',
+        model,
+        usage: result.usage,
+      });
+    } catch (err) {
+      console.error('[ai auto-reply] inbound audio transcription failed:', err);
+    }
+  }
 }
