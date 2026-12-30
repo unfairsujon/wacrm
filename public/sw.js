@@ -1,54 +1,29 @@
-self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
-});
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
-
-self.addEventListener('push', (event) => {
-  let payload = {};
-  try {
-    payload = event.data ? event.data.json() : {};
-  } catch {
-    payload = { body: event.data ? event.data.text() : '' };
+self.addEventListener('push', function(event) {
+  let data = {};
+  if (event.data) {
+    try {
+      data = event.data.json();
+    } catch (e) {
+      data = { title: 'New Message', body: event.data.text() };
+    }
   }
 
-  const title =
-    typeof payload.title === 'string' ? payload.title : 'New customer message';
+  const title = data.title || 'New CRM Notification';
   const options = {
-    body: typeof payload.body === 'string' ? payload.body : '',
-    icon:
-      typeof payload.icon === 'string' ? payload.icon : '/icons/pwa-192.png',
-    badge:
-      typeof payload.badge === 'string' ? payload.badge : '/icons/pwa-192.png',
-    tag: typeof payload.tag === 'string' ? payload.tag : undefined,
-    data: { url: typeof payload.url === 'string' ? payload.url : '/inbox' },
+    body: data.body || 'You have a new message.',
+    icon: '/icon-192x192.png',
+    badge: '/badge-96x96.png',
+    data: { url: data.url || '/' },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    self.registration.showNotification(title, options)
+  );
 });
 
-self.addEventListener('notificationclick', (event) => {
+self.addEventListener('notificationclick', function(event) {
   event.notification.close();
   event.waitUntil(
-    (async () => {
-      const target = new URL(
-        event.notification.data?.url || '/inbox',
-        self.location.origin
-      );
-      if (target.origin !== self.location.origin) return;
-
-      const windows = await self.clients.matchAll({
-        type: 'window',
-        includeUncontrolled: true,
-      });
-      for (const client of windows) {
-        await client.focus();
-        await client.navigate(target.href);
-        return;
-      }
-      await self.clients.openWindow(target.href);
-    })()
+    clients.openWindow(event.notification.data.url)
   );
 });
