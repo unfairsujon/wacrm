@@ -1,0 +1,240 @@
+import { NextResponse } from "next/server";
+import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { supabaseAdmin } from "@/lib/flows/admin-client";
+import { computeBillingStatus } from "@/lib/billing/status";
+
+const VALID_CATEGORIES = new Set(["online_business", "services", "product_shop"]);
+const VALID_ACCENTS = new Set(["emerald", "cobalt", "violet", "amber", "rose"]);
+const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/;
+
+function normalizeSlug(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 50);
+  if (cleaned.length < 3) return `${cleaned || "brand"}-shop`.slice(0, 50);
+  return cleaned;
+}
+
+export async function GET() {
+  try {
+    const ctx = await requireRole("viewer");
+    const admin = supabaseAdmin();
+
+    const [{ data: website, error }, { data: account }] = await Promise.all([
+      admin
+        .from("account_websites")
+        .select("*")
+        .eq("account_id", ctx.accountId)
+        .maybeSingle(),
+      admin
+        .from("accounts")
+        .select(
+          "name, trial_ends_at, subscription_active_until, is_banned, is_paused, message_quota_limit, messages_used_this_period"
+        )
+        .eq("id", ctx.accountId)
+        .maybeSingle(),
+    ]);
+
+    if (error) throw error;
+
+    const billing = account
+      ? computeBillingStatus({ account, hasPendingSubmission: false })
+      : null;
+    const isSubscriptionActive =
+      billing?.status === "active" || billing?.status === "trial";
+
+    return NextResponse.json({
+      website: website ?? null,
+      isSubscriptionActive,
+      billingStatus: billing?.status ?? "expired",
+      accountName: account?.name ?? "",
+    });
+  } catch (err) {
+    return toErrorResponse(err);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const ctx = await requireRole("admin");
+    const body = await request.json();
+
+    const brandName =
+      typeof body.brandName === "string" ? body.brandName.trim() : "";
+    if (!brandName) {
+      return NextResponse.json(
+        { error: "Brand name is required." },
+        { status: 400 }
+      );
+    }
+
+    const category =
+      typeof body.category === "string" && VALID_CATEGORIES.has(body.category)
+        ? body.category
+        : "online_business";
+    const accentColor =
+      typeof body.accentColor === "string" && VALID_ACCENTS.has(body.accentColor)
+        ? body.accentColor
+        : "emerald";
+    const slugSource =
+      typeof body.slug === "string" && body.slug.trim()
+        ? body.slug
+        : brandName;
+    const slug = normalizeSlug(slugSource);
+    if (!SLUG_REGEX.test(slug)) {
+      return NextResponse.json(
+        {
+          error:
+            "Website URL name must be 3-50 characters using lowercase letters, numbers, and hyphens.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const tagline =
+      typeof body.tagline === "string" ? body.tagline.trim().slice(0, 160) : "";
+    const description =
+      typeof body.description === "string"
+        ? body.description.trim().slice(0, 1000)
+        : "";
+    const whatsappNumber =
+      typeof body.whatsappNumber === "string"
+        ? body.whatsappNumber.replace(/[^\d+]/g, "").slice(0, 24)
+        : "";
+
+    const admin = supabaseAdmin();
+
+    const { data: existing } = await admin
+      .from("account_websites")
+      .select("id")
+      .eq("account_id", ctx.accountId)
+      .maybeSingle();
+
+    if (existing) {
+      return NextResponse.json(
+        { error: "Only 1 website is allowed per account." },
+        { status: 409 }
+      );
+    }
+
+    const { data: created, error } = await admin
+      .from("account_websites")
+      .insert({
+        account_id: ctx.accountId,
+        slug,
+        brand_name: brandName.slice(0, 80),
+        category,
+        tagline,
+        description,
+        whatsapp_number: whatsappNumber,
+        accent_color: accentColor,
+        is_published: true,
+      })
+      .select("*")
+      .single();
+
+    if (error) {
+      if (error.code === "23505") {
+        return NextResponse.json(
+          { error: "This website URL name is already taken. Try another name." },
+          { status: 409 }
+        );
+      }
+      throw error;
+    }
+
+    return NextResponse.json({ website: created }, { status: 201 });
+  } catch (err) {
+    return toErrorResponse(err);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const ctx = await requireRole("admin");
+    const body = await request.json();
+    const admin = supabaseAdmin();
+
+    const updates: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+
+    if (typeof body.brandName === "string" && body.brandName.trim()) {
+      updates.brand_name = body.brandName.trim().slice(0, 80);
+    }
+    if (typeof body.category === "string" && VALID_CATEGORIES.has(body.category)) {
+      updates.category = body.category;
+    }
+    if (typeof body.accentColor === "string" && VALID_ACCENTS.has(body.accentColor)) {
+      updates.accent_color = body.accentColor;
+    }
+    if (typeof body.slug === "string" && body.slug.trim()) {
+      const slug = normalizeSlug(body.slug);
+      if (!SLUG_REGEX.test(slug)) {
+        return NextResponse.json(
+          {
+            error:
+              "Website URL name must be 3-50 characters using lowercase letters, numbers, and hyphens.",
+          },
+          { status: 400 }
+        );
+      }
+      updates.slug = slug;
+    }
+    if (typeof body.tagline === "string") {
+      updates.tagline = body.tagline.trim().slice(0, 160);
+    }
+    if (typeof body.description === "string") {
+      updates.description = body.description.trim().slice(0, 1000);
+    }
+    if (typeof body.whatsappNumber === "string") {
+      updates.whatsapp_number = body.whatsappNumber.replace(/[^\d+]/g, "").slice(0, 24);
+    }
+    if (typeof body.isPublished === "boolean") {
+      updates.is_published = body.isPublished;
+    }
+
+    const { data: updated, error } = await admin
+      .from("account_websites")
+      .update(updates)
+      .eq("account_id", ctx.accountId)
+      .select("*")
+      .maybeSingle();
+
+    if (error) {
+      if (error.code === "23505") {
+        return NextResponse.json(
+          { error: "This website URL name is already taken. Try another name." },
+          { status: 409 }
+        );
+      }
+      throw error;
+    }
+
+    if (!updated) {
+      return NextResponse.json({ error: "Website not found." }, { status: 404 });
+    }
+
+    return NextResponse.json({ website: updated });
+  } catch (err) {
+    return toErrorResponse(err);
+  }
+}
+
+export async function DELETE() {
+  try {
+    const ctx = await requireRole("admin");
+    const admin = supabaseAdmin();
+    const { error } = await admin
+      .from("account_websites")
+      .delete()
+      .eq("account_id", ctx.accountId);
+    if (error) throw error;
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return toErrorResponse(err);
+  }
+}
