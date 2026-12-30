@@ -1,3 +1,4 @@
+import { logAutomationError } from '@/lib/logs/automation-logger'
 import { NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
@@ -11,12 +12,22 @@ import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { checkAccountMessagingAccess } from '@/lib/billing/account-access'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
-import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
+import {
+  enqueueDelayedAiReply,
+  processDueAiRepliesAfterGrace,
+} from '@/lib/ai/reply-queue'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
+import { sendInboundMessagePushes } from '@/lib/notifications/push'
 import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
+import { parseMetaChannelEvents } from '@/lib/channels/events'
+import { dispatchPersistedChannelInbound } from '@/lib/channels/dispatch'
+import {
+  findChannelConnections,
+  persistChannelInboundEvent,
+} from '@/lib/channels/server'
 
 // The `after()` callback in POST runs within this route's max duration.
 // Inbound processing can fan out to per-media Meta verification calls, so
@@ -204,7 +215,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
-  let body: { entry?: WhatsAppWebhookEntry[] }
+  let body: { object?: string; entry?: unknown[] }
   try {
     body = JSON.parse(rawBody)
   } catch {
@@ -227,13 +238,51 @@ export async function POST(request: Request) {
   // maxDuration).
   after(async () => {
     try {
-      await processWebhook(body)
+      if (body.object === 'page' || body.object === 'instagram') {
+        await processMetaChannelWebhook(body)
+      } else {
+        await processWebhook(body as { entry?: WhatsAppWebhookEntry[] })
+      }
     } catch (error) {
       console.error('Error processing webhook:', error)
     }
   })
 
   return NextResponse.json({ status: 'received' }, { status: 200 })
+}
+
+async function processMetaChannelWebhook(body: unknown) {
+  let latestQueuedInboundAt: string | null = null;
+  for (const event of parseMetaChannelEvents(body)) {
+    if (!event.externalAccountId) continue
+    const connections = await findChannelConnections(
+      event.platform,
+      event.externalAccountId,
+    )
+    for (const connection of connections) {
+      try {
+        const persisted = await persistChannelInboundEvent(connection, event)
+        const queuedAt = await dispatchPersistedChannelInbound({
+          connection,
+          event,
+          persisted,
+        })
+        if (
+          queuedAt &&
+          (!latestQueuedInboundAt ||
+            Date.parse(queuedAt) >
+              Date.parse(latestQueuedInboundAt))
+        ) {
+          latestQueuedInboundAt = queuedAt
+        }
+      } catch (err) {
+        console.error('[channels] Meta inbound dispatch failed:', err)
+      }
+    }
+  }
+  if (latestQueuedInboundAt) {
+    await processDueAiRepliesAfterGrace(latestQueuedInboundAt)
+  }
 }
 
 async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
@@ -332,6 +381,7 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
           // Tenancy — drives every contact / conversation lookup
           // and the engines' active-row dispatch.
           config.account_id,
+          config.phone_number_id,
           // Audit / sender-of-record — used as the user_id on row
           // inserts that need it for NOT NULL FK compliance. Always
           // the admin who saved the WhatsApp config.
@@ -345,6 +395,11 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
         } catch (err) {
           // One bad message must not abort the rest of the batch.
           console.error('[webhook] processMessage failed for', message?.id, err)
+          await logAutomationError(supabaseAdmin(), accountId, err, {
+            context: 'processMessage',
+            messageId: message?.id,
+            phoneNumberId
+          })
         }
       }
     }
@@ -608,6 +663,7 @@ async function processMessage(
   // contact / conversation / message row created downstream is
   // stamped with this so any member of the account can see it.
   accountId: string,
+  whatsappPhoneNumberId: string,
   // Sender-of-record for inserts that need a NOT NULL user_id FK
   // (contacts, conversations). Always the admin who saved the
   // WhatsApp config; the choice is arbitrary post-017 but stable.
@@ -657,7 +713,8 @@ async function processMessage(
   const convResult = await findOrCreateConversation(
     accountId,
     configOwnerUserId,
-    contactRecord.id
+    contactRecord.id,
+    whatsappPhoneNumberId,
   )
   if (!convResult) return
   const conversation = convResult.conversation
@@ -895,16 +952,11 @@ async function processMessage(
   // listens to only one trigger runs only when that trigger matches.
   if (contactOutcome.wasCreated) automationTriggers.unshift('new_contact_created')
   if (isFirstInboundMessage) automationTriggers.unshift('first_inbound_message')
-  // Awaited — not fire-and-forget. We're inside the route's `after()`
-  // block, which only keeps the function alive for promises it can see, so
-  // a detached dispatch can be frozen part-way through: the log row is
-  // inserted, then the steps never run. That is issue #301's failure mode
-  // recurring one level down, and it's what issue #409 reported as runs
-  // logging zero steps. `runAutomationsForTrigger` owns its own try/catch
-  // and never throws; the `.catch` is belt-and-braces so one trigger
-  // type's failure can't skip the rest of the loop.
-  for (const triggerType of automationTriggers) {
-    await runAutomationsForTrigger({
+  // Await all dispatches inside `after()` so serverless execution is kept
+  // alive, but run independent trigger types concurrently to avoid making
+  // the AI reply wait for unrelated automation work.
+  const downstreamWork = automationTriggers.map((triggerType) =>
+    runAutomationsForTrigger({
       accountId,
       triggerType,
       contactId: contactRecord.id,
@@ -915,22 +967,40 @@ async function processMessage(
         // trigger's exact-id match.
         interactive_reply_id: interactiveReplyId ?? undefined,
       },
-    }).catch((err) => console.error('[automations] dispatch failed:', err))
-  }
+    }).catch((err) => console.error('[automations] dispatch failed:', err)),
+  );
 
-  // AI auto-reply. Runs only for plain-text inbound the deterministic
-  // flow runner did NOT consume (flows win over the LLM), and only when
-  // the account has enabled it. Awaited inside `after()` (same reason as
-  // the webhook dispatch below); `dispatchInboundToAiReply` owns its
-  // eligibility gates + try/catch and never throws.
-  if (!flowConsumed && !interactiveReplyId && inboundText.trim()) {
-    await dispatchInboundToAiReply({
-      accountId,
+  downstreamWork.push(
+    sendInboundMessagePushes(supabaseAdmin(), accountId, {
       conversationId: conversation.id,
-      contactId: contactRecord.id,
-      configOwnerUserId,
-    })
+    }).catch((err) => console.error('[push] inbound notification failed:', err)),
+  )
+
+  // Queue eligible plain-text messages for AI after the human-response
+  // window. Flows win over the LLM; active message automations are checked
+  // again by the queue worker before it generates a reply.
+  if (!flowConsumed && !interactiveReplyId && inboundText.trim()) {
+    const inboundCreatedAt = new Date(
+      parseInt(message.timestamp, 10) * 1000
+    ).toISOString()
+    downstreamWork.push(
+      enqueueDelayedAiReply({
+        accountId,
+        conversationId: conversation.id,
+        contactId: contactRecord.id,
+        configOwnerUserId,
+        inboundMessageId: insertedRows[0].id,
+        inboundCreatedAt,
+      })
+        .then(async (queued) => {
+          if (queued) {
+            await processDueAiRepliesAfterGrace(inboundCreatedAt)
+          }
+        })
+        .catch((err) => console.error('[ai reply queue] enqueue failed:', err)),
+    )
   }
+  await Promise.all(downstreamWork)
 
   // message.received webhook (public API). Awaited — not fire-and-forget
   // — because we're inside the route's `after()` block, which only keeps
@@ -1231,6 +1301,7 @@ async function findOrCreateConversation(
   accountId: string,
   configOwnerUserId: string,
   contactId: string,
+  whatsappPhoneNumberId: string,
 ) {
   // Look for an existing conversation in this account, oldest-first.
   //
@@ -1259,7 +1330,21 @@ async function findOrCreateConversation(
   }
 
   if (existingRows && existingRows.length > 0) {
-    return { conversation: existingRows[0], created: false }
+    const existing = existingRows[0]
+    if (existing.whatsapp_phone_number_id !== whatsappPhoneNumberId) {
+      const { data: updated, error: updateError } = await supabaseAdmin()
+        .from('conversations')
+        .update({ whatsapp_phone_number_id: whatsappPhoneNumberId })
+        .eq('id', existing.id)
+        .select('*')
+        .single()
+      if (updateError || !updated) {
+        console.error('Error updating conversation WhatsApp number:', updateError)
+        return null
+      }
+      return { conversation: updated, created: false }
+    }
+    return { conversation: existing, created: false }
   }
 
   // Create new conversation. Same tenancy + audit split as
@@ -1270,6 +1355,7 @@ async function findOrCreateConversation(
       account_id: accountId,
       user_id: configOwnerUserId,
       contact_id: contactId,
+      whatsapp_phone_number_id: whatsappPhoneNumberId,
     })
     .select()
     .single()
@@ -1288,7 +1374,18 @@ async function findOrCreateConversation(
         .order('created_at', { ascending: true })
         .limit(1)
       if (raced && raced.length > 0) {
-        return { conversation: raced[0], created: false }
+        const winner = raced[0]
+        const { data: updated, error: updateError } = await supabaseAdmin()
+          .from('conversations')
+          .update({ whatsapp_phone_number_id: whatsappPhoneNumberId })
+          .eq('id', winner.id)
+          .select('*')
+          .single()
+        if (updateError || !updated) {
+          console.error('Error assigning WhatsApp number to raced conversation:', updateError)
+          return null
+        }
+        return { conversation: updated, created: false }
       }
     }
     console.error('Error creating conversation:', createError)
