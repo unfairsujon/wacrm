@@ -600,10 +600,10 @@ export default function AdminDashboardPage() {
         </TabsList>
 
         <div className="min-w-0 flex-1">
-        <TabsContent value="overview" className="mt-0 space-y-5">
+        <TabsContent value="overview" className="uc-page-enter mt-0 space-y-5">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {metricCards.map(({ label, value, note, icon: Icon, iconStyle, accent }) => (
-              <Card key={label} className="group relative overflow-hidden border-border/70 shadow-sm transition-shadow hover:shadow-md">
+              <Card key={label} className="uc-card-interactive group relative overflow-hidden border-border/70 shadow-sm transition-all duration-200 hover:shadow-lg">
                 <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${accent}`} />
                 <CardContent className="flex items-start justify-between gap-4 p-5 pt-6">
                   <div className="min-w-0">
@@ -708,7 +708,7 @@ export default function AdminDashboardPage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="customers" className="space-y-4 pt-4">
+        <TabsContent value="customers" className="uc-page-enter space-y-4 pt-4">
           <Card>
             <CardHeader><CardTitle>Customer accounts</CardTitle><CardDescription>Pause, archive, impersonate or permanently delete with owner approval.</CardDescription></CardHeader>
             <CardContent className="space-y-3">
@@ -804,7 +804,7 @@ export default function AdminDashboardPage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="staff" className="space-y-4 pt-4">
+        <TabsContent value="staff" className="uc-page-enter space-y-4 pt-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <div><CardTitle>Platform staff</CardTitle><CardDescription>Owner cannot be demoted or removed.</CardDescription></div>
@@ -821,7 +821,7 @@ export default function AdminDashboardPage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="payments" className="pt-4">
+        <TabsContent value="payments" className="uc-page-enter pt-4">
           <Card><CardHeader><CardTitle>Payment queue</CardTitle></CardHeader><CardContent className="space-y-3">
             {payments.map((payment) => (
               <div key={payment.id} className="flex flex-col gap-3 rounded-lg border border-border p-4 lg:flex-row lg:items-center lg:justify-between">
@@ -870,7 +870,7 @@ export default function AdminDashboardPage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="audit" className="pt-4">
+        <TabsContent value="audit" className="uc-page-enter pt-4">
           <Card><CardHeader><CardTitle>Admin audit log</CardTitle><CardDescription>All privileged platform actions are recorded.</CardDescription></CardHeader><CardContent className="space-y-2">
             {audit.map((entry) => <div key={entry.id} className="flex gap-3 rounded-lg border border-border p-3"><FileClock className="mt-0.5 size-4 text-muted-foreground" /><div><p className="text-sm font-medium">{entry.action}</p><p className="text-xs text-muted-foreground">{entry.actor_email ?? "Unknown"} · {entry.actor_role ?? "unknown"} · {new Date(entry.created_at).toLocaleString()}</p></div></div>)}
           </CardContent></Card>
