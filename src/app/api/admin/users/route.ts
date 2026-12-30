@@ -123,6 +123,38 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true });
     }
 
+    if (action === "update_subscription") {
+      const updates: Record<string, unknown> = {};
+      if (typeof body.expiryDate === "string" && body.expiryDate.trim()) {
+        const parsed = new Date(body.expiryDate.trim());
+        if (Number.isNaN(parsed.getTime())) {
+          return NextResponse.json({ error: "Invalid expiry date" }, { status: 400 });
+        }
+        updates.subscription_active_until = parsed.toISOString();
+      }
+      if (typeof body.messageLimit === "number" && Number.isFinite(body.messageLimit) && body.messageLimit >= 0) {
+        updates.message_quota_limit = Math.floor(body.messageLimit);
+      }
+      if (Object.keys(updates).length === 0) {
+        return NextResponse.json({ error: "No subscription fields to update" }, { status: 400 });
+      }
+
+      const { error } = await admin
+        .from("accounts")
+        .update(updates)
+        .eq("id", accountId);
+      if (error) throw error;
+
+      await writePlatformAudit({
+        actor,
+        action: "account_subscription_updated",
+        targetType: "account",
+        targetId: accountId,
+        metadata: updates,
+      });
+      return NextResponse.json({ success: true });
+    }
+
     if (action === "archive_account") {
       const reason = typeof body.reason === "string" ? body.reason.trim() : null;
       if (!reason) return NextResponse.json({ error: "Archive reason is required" }, { status: 400 });

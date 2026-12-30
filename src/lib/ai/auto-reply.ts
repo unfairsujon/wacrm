@@ -151,6 +151,7 @@ export async function dispatchInboundToAiReply(
 
     const text = generated?.text ?? '';
     const handoff = generated?.handoff ?? true;
+    let isUrgentSentiment = false;
 
     // --- সেন্টিমেন্ট অ্যানালাইসিস এবং অটো-ট্যাগিং শুরু ---
     if (text) {
@@ -166,6 +167,9 @@ export async function dispatchInboundToAiReply(
         const allowedSentiments = ['positive', 'negative', 'neutral', 'urgent'];
 
         if (allowedSentiments.includes(sentimentResult)) {
+          if (sentimentResult === 'urgent') {
+            isUrgentSentiment = true;
+          }
           const tag = `sentiment:${sentimentResult}`;
 
           await db
@@ -196,7 +200,7 @@ export async function dispatchInboundToAiReply(
       if (currentResponders.data?.length) return 'skipped';
     }
 
-    if (handoff || !text) {
+    if (handoff || isUrgentSentiment || !text) {
       if (
         args.inboundMessageId &&
         !(await isStillUnansweredLatestInbound(

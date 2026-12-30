@@ -158,16 +158,26 @@ export default function AdminDashboardPage() {
   const [featureOverrides, setFeatureOverrides] = useState<Record<string, boolean>>({});
   const [editSubscriptionTarget, setEditSubscriptionTarget] = useState<AccountRow | null>(null);
   const [newExpiryDate, setNewExpiryDate] = useState("");
+  const [newMessageLimit, setNewMessageLimit] = useState("");
+
+  const openEditSubscription = (account: AccountRow) => {
+    setEditSubscriptionTarget(account);
+    const rawDate = account.subscription_active_until ?? account.billing_valid_until;
+    setNewExpiryDate(rawDate ? rawDate.slice(0, 10) : "");
+    setNewMessageLimit(String(account.message_quota_limit ?? 0));
+  };
 
   const updateSubscription = async () => {
     if (!editSubscriptionTarget) return;
+    const parsedLimit = Number(newMessageLimit);
     const response = await fetch("/api/admin/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         accountId: editSubscriptionTarget.id,
         action: "update_subscription",
-        expiryDate: newExpiryDate,
+        expiryDate: newExpiryDate || undefined,
+        messageLimit: Number.isFinite(parsedLimit) && parsedLimit >= 0 ? parsedLimit : undefined,
       }),
     });
     if (!response.ok) {
@@ -575,21 +585,22 @@ export default function AdminDashboardPage() {
 
       {error && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">{error}</div>}
 
-      <Tabs defaultValue="overview" className="w-full">
-        <TabsList className="grid h-auto w-full grid-cols-2 gap-1.5 rounded-xl border border-border/70 bg-card p-1.5 sm:grid-cols-3 lg:grid-cols-6">
+      <Tabs defaultValue="overview" orientation="vertical" className="flex w-full flex-col gap-6 lg:flex-row lg:items-start">
+        <TabsList className="flex h-auto w-full flex-row flex-wrap gap-1.5 rounded-xl border border-border/70 bg-card p-2 lg:sticky lg:top-6 lg:w-56 lg:shrink-0 lg:flex-col lg:items-stretch">
           {adminTabs.map(({ value, label, icon: Icon }) => (
             <TabsTrigger
               key={value}
               value={value}
-              className="min-w-0 justify-center gap-2 rounded-lg px-2 py-2.5"
+              className="min-w-0 justify-start gap-2.5 rounded-lg px-3 py-2.5 text-left"
             >
-              <Icon className="size-4" />
+              <Icon className="size-4 shrink-0" />
               <span className="truncate">{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>
 
-        <TabsContent value="overview" className="space-y-5 pt-4">
+        <div className="min-w-0 flex-1">
+        <TabsContent value="overview" className="mt-0 space-y-5">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {metricCards.map(({ label, value, note, icon: Icon, iconStyle, accent }) => (
               <Card key={label} className="group relative overflow-hidden border-border/70 shadow-sm transition-shadow hover:shadow-md">
@@ -769,6 +780,7 @@ export default function AdminDashboardPage() {
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" onClick={() => impersonate(account)}><Eye className="mr-1 size-3" />Open</Button>
                       <Button size="sm" variant="outline" onClick={() => openAssignPlan(account)}>Assign plan</Button>
+                      <Button size="sm" variant="outline" onClick={() => openEditSubscription(account)}>Edit subscription</Button>
                       <Button size="sm" variant="outline" onClick={() => accountAction(account.id, "update_status", { is_banned: account.is_banned, is_paused: !account.is_paused, message_quota_limit: account.message_quota_limit })}><Pause className="mr-1 size-3" />{account.is_paused ? "Resume" : "Pause"}</Button>
                       <Button
                         size="sm"
@@ -863,6 +875,7 @@ export default function AdminDashboardPage() {
             {audit.map((entry) => <div key={entry.id} className="flex gap-3 rounded-lg border border-border p-3"><FileClock className="mt-0.5 size-4 text-muted-foreground" /><div><p className="text-sm font-medium">{entry.action}</p><p className="text-xs text-muted-foreground">{entry.actor_email ?? "Unknown"} · {entry.actor_role ?? "unknown"} · {new Date(entry.created_at).toLocaleString()}</p></div></div>)}
           </CardContent></Card>
         </TabsContent>
+        </div>
       </Tabs>
 
       <Dialog open={!!planTarget} onOpenChange={(open) => { if (!open) setPlanTarget(null); }}>
@@ -981,6 +994,29 @@ export default function AdminDashboardPage() {
       <Dialog open={!!removeStaffTarget} onOpenChange={(open) => { if (!open) setRemoveStaffTarget(null); }}>
         <DialogContent><DialogHeader><DialogTitle>Remove staff role</DialogTitle><DialogDescription>The owner role cannot be removed.</DialogDescription></DialogHeader>
           <DialogFooter><Button variant="outline" onClick={() => setRemoveStaffTarget(null)}>Cancel</Button><Button variant="destructive" onClick={confirmRemoveStaff}>Remove role</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!editSubscriptionTarget} onOpenChange={(open) => { if (!open) setEditSubscriptionTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit subscription</DialogTitle>
+            <DialogDescription>{editSubscriptionTarget?.name}: update expiry date and message limit directly.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <div className="space-y-1">
+              <Label>Expiry date</Label>
+              <Input type="date" value={newExpiryDate} onChange={(e) => setNewExpiryDate(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label>Message limit</Label>
+              <Input type="number" min={0} step={1} value={newMessageLimit} onChange={(e) => setNewMessageLimit(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditSubscriptionTarget(null)}>Cancel</Button>
+            <Button onClick={updateSubscription}>Save changes</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
