@@ -58,6 +58,9 @@ interface WebsiteData {
   banner_url: string;
   contact_email: string;
   address: string;
+  external_url?: string;
+  redirect_enabled?: boolean;
+  last_synced_at?: string | null;
   is_published: boolean;
 }
 
@@ -210,6 +213,10 @@ export default function WebsiteBuilderPage() {
   const [bannerUrl, setBannerUrl] = useState("");
   const [accentColor, setAccentColor] = useState<AccentColor>("emerald");
   const [language, setLanguage] = useState<WebsiteLanguage>("en");
+  const [externalUrl, setExternalUrl] = useState("");
+  const [redirectEnabled, setRedirectEnabled] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncingAi, setSyncingAi] = useState(false);
   const [isPublished, setIsPublished] = useState(true);
 
   // Products management state
@@ -291,6 +298,9 @@ export default function WebsiteBuilderPage() {
         setBannerUrl(w.banner_url ?? "");
         setAccentColor(w.accent_color ?? "emerald");
         setLanguage(w.language === "bn" ? "bn" : "en");
+        setExternalUrl(w.external_url ?? "");
+        setRedirectEnabled(Boolean(w.redirect_enabled));
+        setLastSyncedAt(w.last_synced_at ?? null);
         setIsPublished(w.is_published);
       } else {
         setWebsite(null);
@@ -315,6 +325,34 @@ export default function WebsiteBuilderPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const handleSyncExternalAi = async () => {
+    if (!externalUrl.trim()) {
+      toast.error("Please enter your existing website URL first");
+      return;
+    }
+    setSyncingAi(true);
+    try {
+      const res = await fetch("/api/website/sync-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ externalUrl: externalUrl.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Could not sync website to AI Agent");
+        return;
+      }
+      setLastSyncedAt(data.lastSyncedAt ?? new Date().toISOString());
+      toast.success(
+        "Website products & details synced to your AI Agent Knowledge Base!"
+      );
+    } catch {
+      toast.error("Network error while syncing website");
+    } finally {
+      setSyncingAi(false);
+    }
+  };
 
   const applyTemplate = (tpl: WebsiteTemplate) => {
     setCategory(tpl.category);
@@ -362,6 +400,8 @@ export default function WebsiteBuilderPage() {
           bannerUrl,
           accentColor,
           language,
+          externalUrl,
+          redirectEnabled,
           isPublished,
         }),
       });
@@ -619,6 +659,55 @@ export default function WebsiteBuilderPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
+                <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
+                  <div className="flex flex-col gap-1">
+                    <Label className="text-sm font-semibold text-foreground">
+                      Already have a website? Connect &amp; Sync to AI Agent
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      Paste your existing website URL (e.g. https://unfairsujon.shop). Your AI Agent will read its products &amp; prices automatically, and you can redirect your short link there.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Input
+                      value={externalUrl}
+                      onChange={(e) => setExternalUrl(e.target.value)}
+                      placeholder="https://your-existing-website.com"
+                      className="min-w-[220px] flex-1"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleSyncExternalAi}
+                      disabled={syncingAi || !externalUrl.trim()}
+                      className="border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
+                    >
+                      {syncingAi ? (
+                        <Loader2 className="mr-1.5 size-4 animate-spin" />
+                      ) : (
+                        <Sparkles className="mr-1.5 size-4" />
+                      )}
+                      {syncingAi ? "Syncing..." : "Sync Website to AI Agent"}
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <label className="flex items-center gap-2 text-xs text-foreground">
+                      <Switch
+                        checked={redirectEnabled}
+                        onCheckedChange={setRedirectEnabled}
+                      />
+                      <span>
+                        Redirect my <span className="font-mono">sms.unfairsujon.shop/site/{slug || "brand"}</span> link to this website
+                      </span>
+                    </label>
+                    {lastSyncedAt && (
+                      <span className="text-[11px] text-emerald-400">
+                        Synced to AI: {new Date(lastSyncedAt).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
                 <div className="space-y-2">
                   <Label>1-Click Ready-Made Templates</Label>
                   <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

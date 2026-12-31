@@ -164,6 +164,9 @@ export async function POST(request: Request) {
       typeof body.contactEmail === "string" ? body.contactEmail.trim().slice(0, 120) : "";
     const address =
       typeof body.address === "string" ? body.address.trim().slice(0, 200) : "";
+    const externalUrl = sanitizeOptionalUrl(body.externalUrl);
+    const redirectEnabled =
+      typeof body.redirectEnabled === "boolean" ? body.redirectEnabled : false;
 
     const admin = supabaseAdmin();
 
@@ -199,6 +202,8 @@ export async function POST(request: Request) {
         banner_url: bannerUrl,
         contact_email: contactEmail,
         address,
+        external_url: externalUrl,
+        redirect_enabled: redirectEnabled,
         is_published: true,
       })
       .select("*")
@@ -284,6 +289,12 @@ export async function PATCH(request: Request) {
     }
     if (typeof body.address === "string") {
       updates.address = body.address.trim().slice(0, 200);
+    }
+    if ("externalUrl" in body) {
+      updates.external_url = sanitizeOptionalUrl(body.externalUrl);
+    }
+    if (typeof body.redirectEnabled === "boolean") {
+      updates.redirect_enabled = body.redirectEnabled;
     }
     if (typeof body.isPublished === "boolean") {
       updates.is_published = body.isPublished;

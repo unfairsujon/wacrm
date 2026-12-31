@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 import { computeBillingStatus } from "@/lib/billing/status";
 import { StorefrontClient, type StorefrontProduct } from "./storefront-client";
@@ -125,6 +125,8 @@ interface WebsiteRow {
   banner_url: string;
   contact_email: string;
   address: string;
+  external_url?: string;
+  redirect_enabled?: boolean;
   is_published: boolean;
 }
 
@@ -284,6 +286,15 @@ export default async function PublicBrandWebsitePage({
         </div>
       </main>
     );
+  }
+
+  if (
+    website.redirect_enabled &&
+    website.external_url &&
+    (website.external_url.startsWith("https://") ||
+      website.external_url.startsWith("http://"))
+  ) {
+    redirect(website.external_url);
   }
 
   const [{ data: products }, { data: waConfig }] = await Promise.all([
