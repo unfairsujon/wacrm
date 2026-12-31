@@ -59,6 +59,11 @@ interface WebsiteData {
   is_published: boolean;
 }
 
+interface ProductVariant {
+  label: string;
+  price: number | null;
+}
+
 interface ProductItem {
   id: string;
   name: string;
@@ -67,6 +72,8 @@ interface ProductItem {
   currency: string;
   image_url: string;
   is_featured: boolean;
+  category?: string;
+  variants?: ProductVariant[];
 }
 
 const CATEGORIES: {
@@ -210,6 +217,10 @@ export default function WebsiteBuilderPage() {
   const [prodCurrency, setProdCurrency] = useState("BDT");
   const [prodImageUrl, setProdImageUrl] = useState("");
   const [prodDescription, setProdDescription] = useState("");
+  const [prodCategory, setProdCategory] = useState("");
+  const [prodVariants, setProdVariants] = useState<
+    { label: string; price: string }[]
+  >([]);
   const [prodSaving, setProdSaving] = useState(false);
   const [uploadingTarget, setUploadingTarget] = useState<
     "product" | "logo" | "banner" | null
@@ -392,6 +403,8 @@ export default function WebsiteBuilderPage() {
     setProdCurrency("BDT");
     setProdImageUrl("");
     setProdDescription("");
+    setProdCategory("");
+    setProdVariants([]);
   };
 
   const startEditProduct = (p: ProductItem) => {
@@ -401,6 +414,15 @@ export default function WebsiteBuilderPage() {
     setProdCurrency(p.currency || "BDT");
     setProdImageUrl(p.image_url || "");
     setProdDescription(p.description || "");
+    setProdCategory(p.category || "");
+    setProdVariants(
+      Array.isArray(p.variants)
+        ? p.variants.map((v) => ({
+            label: v.label,
+            price: v.price !== null && v.price !== undefined ? String(v.price) : "",
+          }))
+        : []
+    );
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
@@ -424,6 +446,13 @@ export default function WebsiteBuilderPage() {
           currency: prodCurrency.trim() || "BDT",
           image_url: prodImageUrl.trim(),
           description: prodDescription.trim(),
+          category: prodCategory.trim(),
+          variants: prodVariants
+            .filter((v) => v.label.trim())
+            .map((v) => ({
+              label: v.label.trim(),
+              price: v.price.trim() ? Number(v.price) : null,
+            })),
           is_featured: true,
         }),
       });
@@ -993,6 +1022,77 @@ export default function WebsiteBuilderPage() {
                 </div>
 
                 <div className="space-y-1.5">
+                  <Label htmlFor="prodCategory">Product category (optional)</Label>
+                  <Input
+                    id="prodCategory"
+                    value={prodCategory}
+                    onChange={(e) => setProdCategory(e.target.value)}
+                    placeholder="e.g. Clothing, Digital Panel, Electronics, Services"
+                  />
+                </div>
+
+                <div className="space-y-2 rounded-xl border border-border bg-card-2/50 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <Label>Sizes / Colors / Pricing Tiers (optional)</Label>
+                      <p className="text-[11px] text-muted-foreground">
+                        Add multiple sizes (M, L, XL), colors, or grades with their own prices.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setProdVariants((prev) => [...prev, { label: "", price: "" }])
+                      }
+                    >
+                      <Plus className="mr-1 size-3.5" />
+                      Add option
+                    </Button>
+                  </div>
+                  {prodVariants.map((variant, idx) => (
+                    <div key={idx} className="grid grid-cols-[1fr_120px_auto] gap-2">
+                      <Input
+                        value={variant.label}
+                        onChange={(e) =>
+                          setProdVariants((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, label: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="e.g. Size L - Black / Premium"
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={variant.price}
+                        onChange={(e) =>
+                          setProdVariants((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, price: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="Price"
+                      />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        onClick={() =>
+                          setProdVariants((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <Trash2 className="size-4 text-destructive" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-1.5">
                   <Label htmlFor="prodDescription">Description</Label>
                   <Textarea
                     id="prodDescription"
@@ -1058,12 +1158,32 @@ export default function WebsiteBuilderPage() {
                           </div>
                         )}
                         <div>
+                          {item.category && (
+                            <Badge variant="outline" className="mb-1 text-[10px]">
+                              {item.category}
+                            </Badge>
+                          )}
                           <p className="font-semibold text-foreground">{item.name}</p>
                           <p className="mt-0.5 text-sm font-bold text-primary">
                             {item.price !== null
                               ? `${item.currency || "BDT"} ${Number(item.price).toLocaleString()}`
-                              : "Contact for price"}
+                              : item.variants?.length
+                                ? `${item.currency || "BDT"} ${Math.min(...item.variants.map((v) => v.price ?? 0)).toLocaleString()}+`
+                                : "Contact for price"}
                           </p>
+                          {item.variants && item.variants.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {item.variants.map((v, idx) => (
+                                <span
+                                  key={idx}
+                                  className="rounded border border-border bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                                >
+                                  {v.label}
+                                  {v.price !== null ? ` (${v.price})` : ""}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           {item.description && (
                             <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
                               {item.description}

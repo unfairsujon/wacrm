@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 import { computeBillingStatus } from "@/lib/billing/status";
+import { StorefrontClient, type StorefrontProduct } from "./storefront-client";
 import {
   Briefcase,
   CheckCircle2,
@@ -114,10 +115,13 @@ const CATEGORY_LABELS: Record<
 
 export default async function PublicBrandWebsitePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ product?: string }>;
 }) {
   const { slug } = await params;
+  const { product: initialProductId } = await searchParams;
   const admin = supabaseAdmin();
 
   const { data: website } = await admin
@@ -165,10 +169,10 @@ export default async function PublicBrandWebsitePage({
   const [{ data: products }, { data: waConfig }] = await Promise.all([
     admin
       .from("products")
-      .select("id, name, description, price, currency, image_url")
+      .select("id, name, description, price, currency, image_url, category, variants")
       .eq("account_id", website.account_id)
       .order("created_at", { ascending: false })
-      .limit(24),
+      .limit(36),
     admin
       .from("whatsapp_config")
       .select("display_phone_number")
@@ -295,71 +299,16 @@ export default async function PublicBrandWebsitePage({
         </section>
 
         {(products ?? []).length > 0 && (
-          <section className="uc-page-enter space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-semibold text-white">
-                {website.category === "services"
-                  ? "Available Services & Packages"
-                  : "Products & Offers"}
-              </h2>
-              <span className="text-xs text-slate-400">
-                {(products ?? []).length} items
-              </span>
-            </div>
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {(products as ProductRow[]).map((product) => {
-                const orderUrl = whatsappBaseUrl
-                  ? `${whatsappBaseUrl}?text=${encodeURIComponent(
-                      `Hi ${website.brand_name}, I would like to order: ${product.name}`
-                    )}`
-                  : null;
-                return (
-                  <div
-                    key={product.id}
-                    className="uc-card-interactive flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/75 shadow-md"
-                  >
-                    <div>
-                      {product.image_url && (
-                        <img
-                          src={product.image_url}
-                          alt={product.name}
-                          className="h-44 w-full border-b border-slate-800 object-cover"
-                        />
-                      )}
-                      <div className="p-5 pb-3">
-                        <h3 className="text-base font-semibold text-white">
-                          {product.name}
-                        </h3>
-                        {product.description && (
-                          <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-slate-400">
-                            {product.description}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between border-t border-slate-800 px-5 py-4">
-                      <span className="text-base font-bold text-white">
-                        {product.price != null
-                          ? `${product.currency || "BDT"} ${Number(product.price).toLocaleString()}`
-                          : "Contact for price"}
-                      </span>
-                      {orderUrl && (
-                        <a
-                          href={orderUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${style.button}`}
-                        >
-                          <MessageCircle className="size-3.5" />
-                          Order
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          <StorefrontClient
+            brandName={website.brand_name}
+            slug={website.slug}
+            categoryTitle={meta.title}
+            products={(products ?? []) as StorefrontProduct[]}
+            whatsappBaseUrl={whatsappBaseUrl}
+            buttonClass={style.button}
+            badgeClass={style.badge}
+            initialProductId={initialProductId ?? null}
+          />
         )}
 
         <section className="grid gap-4 sm:grid-cols-3">

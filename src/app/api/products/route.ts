@@ -19,13 +19,29 @@ function sanitizeUrl(raw: unknown): string {
   return ''
 }
 
+function sanitizeVariants(raw: unknown): { label: string; price: number | null }[] {
+  if (!Array.isArray(raw)) return []
+  const out: { label: string; price: number | null }[] = []
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const label = typeof rec.label === 'string' ? rec.label.trim().slice(0, 80) : ''
+    if (!label) continue
+    out.push({ label, price: parsePrice(rec.price) })
+  }
+  return out
+}
+
+const PRODUCT_SELECT =
+  'id, name, sku, tag_name, description, price, currency, image_url, is_featured, category, variants, created_at'
+
 /** GET /api/products — list the account's products (any member). */
 export async function GET() {
   try {
     const { supabase, accountId } = await requireRole('viewer')
     const { data, error } = await supabase
       .from('products')
-      .select('id, name, sku, tag_name, description, price, currency, image_url, is_featured, created_at')
+      .select(PRODUCT_SELECT)
       .eq('account_id', accountId)
       .order('created_at', { ascending: false })
     if (error) {
@@ -37,7 +53,7 @@ export async function GET() {
   }
 }
 
-/** POST /api/products { name, sku?, tag_name?, description?, price?, currency?, image_url?, is_featured? } (agent+) */
+/** POST /api/products (agent+) */
 export async function POST(request: Request) {
   try {
     const { supabase, accountId } = await requireRole('agent')
@@ -58,6 +74,9 @@ export async function POST(request: Request) {
         : 'BDT'
     const imageUrl = sanitizeUrl(body?.image_url)
     const isFeatured = typeof body?.is_featured === 'boolean' ? body.is_featured : true
+    const category =
+      typeof body?.category === 'string' ? body.category.trim().slice(0, 60) : ''
+    const variants = sanitizeVariants(body?.variants)
 
     const { data, error } = await supabase
       .from('products')
@@ -71,8 +90,10 @@ export async function POST(request: Request) {
         currency,
         image_url: imageUrl,
         is_featured: isFeatured,
+        category,
+        variants,
       })
-      .select('id, name, sku, tag_name, description, price, currency, image_url, is_featured, created_at')
+      .select(PRODUCT_SELECT)
       .single()
     if (error) {
       const dup = error.code === '23505'

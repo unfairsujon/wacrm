@@ -19,6 +19,22 @@ function sanitizeUrl(raw: unknown): string {
   return ''
 }
 
+function sanitizeVariants(raw: unknown): { label: string; price: number | null }[] {
+  if (!Array.isArray(raw)) return []
+  const out: { label: string; price: number | null }[] = []
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const label = typeof rec.label === 'string' ? rec.label.trim().slice(0, 80) : ''
+    if (!label) continue
+    out.push({ label, price: parsePrice(rec.price) })
+  }
+  return out
+}
+
+const PRODUCT_SELECT =
+  'id, name, sku, tag_name, description, price, currency, image_url, is_featured, category, variants, created_at'
+
 /** PATCH /api/products/:id (agent+) */
 export async function PATCH(
   request: Request,
@@ -51,6 +67,12 @@ export async function PATCH(
     if (typeof body.is_featured === 'boolean') {
       updates.is_featured = body.is_featured
     }
+    if (typeof body.category === 'string') {
+      updates.category = body.category.trim().slice(0, 60)
+    }
+    if ('variants' in body) {
+      updates.variants = sanitizeVariants(body.variants)
+    }
 
     if (Object.keys(updates).length === 0) {
       return NextResponse.json({ error: 'No fields to update' }, { status: 400 })
@@ -61,7 +83,7 @@ export async function PATCH(
       .update(updates)
       .eq('id', id)
       .eq('account_id', accountId)
-      .select('id, name, sku, tag_name, description, price, currency, image_url, is_featured, created_at')
+      .select(PRODUCT_SELECT)
       .maybeSingle()
 
     if (error) {
