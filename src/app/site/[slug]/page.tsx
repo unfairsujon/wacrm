@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 import { computeBillingStatus } from "@/lib/billing/status";
@@ -15,6 +16,96 @@ import {
 } from "lucide-react";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ product?: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const { product: productId } = await searchParams;
+  const admin = supabaseAdmin();
+
+  const { data: website } = await admin
+    .from("account_websites")
+    .select("account_id, brand_name, tagline, banner_url, logo_url")
+    .eq("slug", slug.toLowerCase())
+    .maybeSingle();
+
+  if (!website) {
+    return { title: "Website Not Found" };
+  }
+
+  if (productId) {
+    const { data: product } = await admin
+      .from("products")
+      .select("name, description, price, currency, image_url")
+      .eq("id", productId)
+      .eq("account_id", website.account_id)
+      .maybeSingle();
+
+    if (product) {
+      const priceLabel =
+        product.price != null
+          ? ` — ${product.currency || "BDT"} ${Number(product.price).toLocaleString()}`
+          : "";
+      const title = `${product.name}${priceLabel} | ${website.brand_name}`;
+      const description =
+        product.description?.trim() ||
+        website.tagline?.trim() ||
+        `Order ${product.name} from ${website.brand_name} on WhatsApp.`;
+      const imageUrl =
+        product.image_url?.trim() ||
+        website.banner_url?.trim() ||
+        website.logo_url?.trim() ||
+        undefined;
+
+      return {
+        title,
+        description,
+        openGraph: {
+          title,
+          description,
+          type: "website",
+          url: `https://sms.unfairsujon.shop/site/${slug}?product=${productId}`,
+          ...(imageUrl ? { images: [{ url: imageUrl }] } : {}),
+        },
+        twitter: {
+          card: imageUrl ? "summary_large_image" : "summary",
+          title,
+          description,
+          ...(imageUrl ? { images: [imageUrl] } : {}),
+        },
+      };
+    }
+  }
+
+  const brandImage =
+    website.banner_url?.trim() || website.logo_url?.trim() || undefined;
+  const title = website.brand_name;
+  const description =
+    website.tagline?.trim() || `Shop & chat with ${website.brand_name} on WhatsApp.`;
+
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      type: "website",
+      url: `https://sms.unfairsujon.shop/site/${slug}`,
+      ...(brandImage ? { images: [{ url: brandImage }] } : {}),
+    },
+    twitter: {
+      card: brandImage ? "summary_large_image" : "summary",
+      title,
+      description,
+      ...(brandImage ? { images: [brandImage] } : {}),
+    },
+  };
+}
 
 interface WebsiteRow {
   id: string;
