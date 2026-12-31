@@ -983,6 +983,68 @@ export default function WebsiteBuilderPage() {
                   </div>
                 </div>
 
+                <div className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <Label className="text-foreground">Multiple Pricing / Sizes / Colors</Label>
+                      <p className="text-[11px] text-muted-foreground">
+                        Add multiple prices for different sizes (M, L, XL), durations (1 Month, Lifetime), or grades.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
+                      onClick={() =>
+                        setProdVariants((prev) => [...prev, { label: "", price: "" }])
+                      }
+                    >
+                      <Plus className="mr-1 size-3.5" />
+                      Add Price Option
+                    </Button>
+                  </div>
+                  {prodVariants.map((variant, idx) => (
+                    <div key={idx} className="grid grid-cols-[1fr_120px_auto] gap-2">
+                      <Input
+                        value={variant.label}
+                        onChange={(e) =>
+                          setProdVariants((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, label: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="e.g. Size L - Black / 1 Month / Premium"
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={variant.price}
+                        onChange={(e) =>
+                          setProdVariants((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, price: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="Price"
+                      />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        onClick={() =>
+                          setProdVariants((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <Trash2 className="size-4 text-destructive" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+
                 <div className="space-y-1.5">
                   <Label htmlFor="prodImageUrl">Product photo (upload from gallery or paste URL)</Label>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1029,67 +1091,6 @@ export default function WebsiteBuilderPage() {
                     onChange={(e) => setProdCategory(e.target.value)}
                     placeholder="e.g. Clothing, Digital Panel, Electronics, Services"
                   />
-                </div>
-
-                <div className="space-y-2 rounded-xl border border-border bg-card-2/50 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <Label>Sizes / Colors / Pricing Tiers (optional)</Label>
-                      <p className="text-[11px] text-muted-foreground">
-                        Add multiple sizes (M, L, XL), colors, or grades with their own prices.
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        setProdVariants((prev) => [...prev, { label: "", price: "" }])
-                      }
-                    >
-                      <Plus className="mr-1 size-3.5" />
-                      Add option
-                    </Button>
-                  </div>
-                  {prodVariants.map((variant, idx) => (
-                    <div key={idx} className="grid grid-cols-[1fr_120px_auto] gap-2">
-                      <Input
-                        value={variant.label}
-                        onChange={(e) =>
-                          setProdVariants((prev) =>
-                            prev.map((row, i) =>
-                              i === idx ? { ...row, label: e.target.value } : row
-                            )
-                          )
-                        }
-                        placeholder="e.g. Size L - Black / Premium"
-                      />
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={variant.price}
-                        onChange={(e) =>
-                          setProdVariants((prev) =>
-                            prev.map((row, i) =>
-                              i === idx ? { ...row, price: e.target.value } : row
-                            )
-                          )
-                        }
-                        placeholder="Price"
-                      />
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        onClick={() =>
-                          setProdVariants((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                      >
-                        <Trash2 className="size-4 text-destructive" />
-                      </Button>
-                    </div>
-                  ))}
                 </div>
 
                 <div className="space-y-1.5">
