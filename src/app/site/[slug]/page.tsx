@@ -117,6 +117,7 @@ interface WebsiteRow {
   description: string;
   whatsapp_number: string;
   accent_color: "emerald" | "cobalt" | "violet" | "amber" | "rose";
+  language?: "en" | "bn";
   hero_title: string;
   hero_cta_text: string;
   announcement: string;
@@ -185,22 +186,46 @@ const ACCENT_STYLES: Record<
 
 const CATEGORY_LABELS: Record<
   WebsiteRow["category"],
-  { title: string; defaultTagline: string; ctaLabel: string }
+  {
+    en: { title: string; defaultTagline: string; ctaLabel: string };
+    bn: { title: string; defaultTagline: string; ctaLabel: string };
+  }
 > = {
   online_business: {
-    title: "Online Business",
-    defaultTagline: "Trusted solutions & instant support on WhatsApp.",
-    ctaLabel: "Chat on WhatsApp",
+    en: {
+      title: "Online Business",
+      defaultTagline: "Trusted solutions & instant support on WhatsApp.",
+      ctaLabel: "Chat on WhatsApp",
+    },
+    bn: {
+      title: "অনলাইন বিজনেস",
+      defaultTagline: "বিশ্বস্ত সমাধান এবং তাৎক্ষণিক WhatsApp সাপোর্ট।",
+      ctaLabel: "WhatsApp-এ কথা বলুন",
+    },
   },
   services: {
-    title: "Services & Consultation",
-    defaultTagline: "Fast, reliable services tailored for your needs.",
-    ctaLabel: "Book via WhatsApp",
+    en: {
+      title: "Services & Consultation",
+      defaultTagline: "Fast, reliable services tailored for your needs.",
+      ctaLabel: "Book via WhatsApp",
+    },
+    bn: {
+      title: "সার্ভিস ও কনসালটেশন",
+      defaultTagline: "আপনার প্রয়োজন অনুযায়ী দ্রুত ও নির্ভরযোগ্য সার্ভিস।",
+      ctaLabel: "WhatsApp-এ বুক করুন",
+    },
   },
   product_shop: {
-    title: "Online Product Shop",
-    defaultTagline: "Browse our featured products and order directly on WhatsApp.",
-    ctaLabel: "Order on WhatsApp",
+    en: {
+      title: "Online Product Shop",
+      defaultTagline: "Browse our featured products and order directly on WhatsApp.",
+      ctaLabel: "Order on WhatsApp",
+    },
+    bn: {
+      title: "অনলাইন প্রোডাক্ট শপ",
+      defaultTagline: "পছন্দের প্রোডাক্ট দেখে সরাসরি WhatsApp-এ অর্ডার করুন।",
+      ctaLabel: "WhatsApp-এ অর্ডার করুন",
+    },
   },
 };
 
@@ -240,6 +265,9 @@ export default async function PublicBrandWebsitePage({
     website.is_published &&
     (billing?.status === "active" || billing?.status === "trial");
 
+  const lang: "en" | "bn" = website.language === "bn" ? "bn" : "en";
+  const isBn = lang === "bn";
+
   if (!isLive) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-slate-100">
@@ -249,8 +277,9 @@ export default async function PublicBrandWebsitePage({
           </div>
           <h1 className="text-xl font-semibold">{website.brand_name}</h1>
           <p className="mt-2 text-sm text-slate-400">
-            This website is currently offline because the owner&apos;s
-            subscription has expired or been paused.
+            {isBn
+              ? "সাবস্ক্রিপশনের মেয়াদ শেষ হওয়ায় বা অ্যাকাউন্ট পজ থাকায় ওয়েবসাইটটি বর্তমানে অফলাইনে রয়েছে।"
+              : "This website is currently offline because the owner's subscription has expired or been paused."}
           </p>
         </div>
       </main>
@@ -275,7 +304,8 @@ export default async function PublicBrandWebsitePage({
   ]);
 
   const style = ACCENT_STYLES[website.accent_color] ?? ACCENT_STYLES.emerald;
-  const meta = CATEGORY_LABELS[website.category] ?? CATEGORY_LABELS.online_business;
+  const meta =
+    (CATEGORY_LABELS[website.category] ?? CATEGORY_LABELS.online_business)[lang];
   const effectivePhone =
     website.whatsapp_number?.trim() ||
     waConfig?.display_phone_number?.trim() ||
@@ -393,7 +423,8 @@ export default async function PublicBrandWebsitePage({
           <StorefrontClient
             brandName={website.brand_name}
             slug={website.slug}
-            categoryTitle={meta.title}
+            category={website.category}
+            language={lang}
             products={(products ?? []) as StorefrontProduct[]}
             whatsappBaseUrl={whatsappBaseUrl}
             buttonClass={style.button}
@@ -403,11 +434,18 @@ export default async function PublicBrandWebsitePage({
         )}
 
         <section className="grid gap-4 sm:grid-cols-3">
-          {[
-            "Instant WhatsApp Support",
-            "Verified Business Profile",
-            "Fast Order & Inquiry Response",
-          ].map((item) => (
+          {(isBn
+            ? [
+                "তাৎক্ষণিক WhatsApp সাপোর্ট",
+                "ভেরিফাইড বিজনেস প্রোফাইল",
+                "দ্রুত অর্ডার ও রেসপন্স",
+              ]
+            : [
+                "Instant WhatsApp Support",
+                "Verified Business Profile",
+                "Fast Order & Inquiry Response",
+              ]
+          ).map((item) => (
             <div
               key={item}
               className="flex items-center gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/50 p-4 text-sm text-slate-300"

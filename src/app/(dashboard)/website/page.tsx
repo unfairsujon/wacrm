@@ -39,6 +39,7 @@ import { toast } from "sonner";
 
 type Category = "online_business" | "services" | "product_shop";
 type AccentColor = "emerald" | "cobalt" | "violet" | "amber" | "rose";
+type WebsiteLanguage = "en" | "bn";
 
 interface WebsiteData {
   id: string;
@@ -49,6 +50,7 @@ interface WebsiteData {
   description: string;
   whatsapp_number: string;
   accent_color: AccentColor;
+  language?: WebsiteLanguage;
   hero_title: string;
   hero_cta_text: string;
   announcement: string;
@@ -207,6 +209,7 @@ export default function WebsiteBuilderPage() {
   const [logoUrl, setLogoUrl] = useState("");
   const [bannerUrl, setBannerUrl] = useState("");
   const [accentColor, setAccentColor] = useState<AccentColor>("emerald");
+  const [language, setLanguage] = useState<WebsiteLanguage>("en");
   const [isPublished, setIsPublished] = useState(true);
 
   // Products management state
@@ -287,6 +290,7 @@ export default function WebsiteBuilderPage() {
         setLogoUrl(w.logo_url ?? "");
         setBannerUrl(w.banner_url ?? "");
         setAccentColor(w.accent_color ?? "emerald");
+        setLanguage(w.language === "bn" ? "bn" : "en");
         setIsPublished(w.is_published);
       } else {
         setWebsite(null);
@@ -357,6 +361,7 @@ export default function WebsiteBuilderPage() {
           logoUrl,
           bannerUrl,
           accentColor,
+          language,
           isPublished,
         }),
       });
@@ -775,6 +780,32 @@ export default function WebsiteBuilderPage() {
                       ))}
                     </div>
                   </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Website Language (বাংলা / English)</Label>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {([
+                      { value: "bn", label: "বাংলা (Bengali)" },
+                      { value: "en", label: "English" },
+                    ] as const).map((lang) => (
+                      <button
+                        key={lang.value}
+                        type="button"
+                        onClick={() => setLanguage(lang.value)}
+                        className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
+                          language === lang.value
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border text-muted-foreground hover:border-primary/40"
+                        }`}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Choose whether your public website displays in Bengali or English.
+                  </p>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">

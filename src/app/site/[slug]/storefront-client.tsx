@@ -22,7 +22,8 @@ export interface StorefrontProduct {
 interface StorefrontClientProps {
   brandName: string;
   slug: string;
-  categoryTitle: string;
+  category: "online_business" | "services" | "product_shop";
+  language: "en" | "bn";
   products: StorefrontProduct[];
   whatsappBaseUrl: string | null;
   buttonClass: string;
@@ -33,14 +34,17 @@ interface StorefrontClientProps {
 export function StorefrontClient({
   brandName,
   slug,
-  categoryTitle,
+  category,
+  language,
   products,
   whatsappBaseUrl,
   buttonClass,
   badgeClass,
   initialProductId,
 }: StorefrontClientProps) {
-  const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const isBn = language === "bn";
+  const allLabel = isBn ? "সবগুলো" : "All";
+  const [selectedCategory, setSelectedCategory] = useState<string>(allLabel);
   const [selectedVariants, setSelectedVariants] = useState<Record<string, number>>({});
   const [activeProduct, setActiveProduct] = useState<StorefrontProduct | null>(() => {
     if (!initialProductId) return null;
@@ -52,15 +56,15 @@ export function StorefrontClient({
     for (const p of products) {
       if (p.category?.trim()) set.add(p.category.trim());
     }
-    return set.size > 0 ? ["All", ...Array.from(set)] : [];
-  }, [products]);
+    return set.size > 0 ? [allLabel, ...Array.from(set)] : [];
+  }, [products, allLabel]);
 
   const filteredProducts = useMemo(() => {
-    if (selectedCategory === "All") return products;
+    if (selectedCategory === allLabel) return products;
     return products.filter(
       (p) => (p.category?.trim() || "") === selectedCategory
     );
-  }, [products, selectedCategory]);
+  }, [products, selectedCategory, allLabel]);
 
   const buildBuyNowUrl = (product: StorefrontProduct) => {
     if (!whatsappBaseUrl) return null;
@@ -75,16 +79,26 @@ export function StorefrontClient({
     const priceText =
       activePrice !== null && activePrice !== undefined
         ? `${currency} ${Number(activePrice).toLocaleString()}`
-        : "Price on inquiry";
+        : isBn
+          ? "ইনবক্সে জানুন"
+          : "Price on inquiry";
     const productUrl = `https://sms.unfairsujon.shop/site/${slug}?product=${product.id}`;
 
-    const lines = [
-      `আসসালামু আলাইকুম! আমি ${brandName} থেকে এই প্রোডাক্টটি কিনতে আগ্রহী:`,
-      `প্রোডাক্ট: ${product.name}`,
-      ...(chosenVariant ? [`অপশন/সাইজ: ${chosenVariant.label}`] : []),
-      `দাম: ${priceText}`,
-      `লিংক: ${productUrl}`,
-    ];
+    const lines = isBn
+      ? [
+          `আসসালামু আলাইকুম! আমি ${brandName} থেকে এই প্রোডাক্টটি কিনতে আগ্রহী:`,
+          `প্রোডাক্ট: ${product.name}`,
+          ...(chosenVariant ? [`অপশন/সাইজ: ${chosenVariant.label}`] : []),
+          `দাম: ${priceText}`,
+          `লিংক: ${productUrl}`,
+        ]
+      : [
+          `Hello! I would like to buy this product from ${brandName}:`,
+          `Product: ${product.name}`,
+          ...(chosenVariant ? [`Option/Size: ${chosenVariant.label}`] : []),
+          `Price: ${priceText}`,
+          `Link: ${productUrl}`,
+        ];
     return `${whatsappBaseUrl}?text=${encodeURIComponent(lines.join("\n"))}`;
   };
 
@@ -100,7 +114,7 @@ export function StorefrontClient({
     if (price !== null && price !== undefined) {
       return `${currency} ${Number(price).toLocaleString()}`;
     }
-    return "Contact for price";
+    return isBn ? "দাম জানতে ক্লিক করুন" : "Contact for price";
   };
 
   return (
@@ -109,12 +123,18 @@ export function StorefrontClient({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-xl font-semibold text-white">
-              {categoryTitle === "Services & Consultation"
-                ? "Available Services & Packages"
-                : "Products & Offers"}
+              {category === "services"
+                ? isBn
+                  ? "সার্ভিস ও প্যাকেজসমূহ"
+                  : "Available Services & Packages"
+                : isBn
+                  ? "প্রোডাক্ট ও অফারসমূহ"
+                  : "Products & Offers"}
             </h2>
             <p className="text-xs text-slate-400">
-              Select a size, color, or package option and click Buy Now to order directly on WhatsApp.
+              {isBn
+                ? "পছন্দের সাইজ, কালার বা প্যাকেজ সিলেক্ট করে Buy Now বাটনে ক্লিক করে সরাসরি WhatsApp-এ অর্ডার করুন।"
+                : "Select a size, color, or package option and click Buy Now to order directly on WhatsApp."}
             </p>
           </div>
           {categories.length > 0 && (
@@ -239,7 +259,7 @@ export function StorefrontClient({
                       className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition ${buttonClass}`}
                     >
                       <MessageCircle className="size-3.5" />
-                      Buy Now
+                      {isBn ? "কিনুন (Buy Now)" : "Buy Now"}
                     </a>
                   ) : (
                     <button
@@ -247,7 +267,7 @@ export function StorefrontClient({
                       onClick={() => setActiveProduct(product)}
                       className="rounded-xl border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300"
                     >
-                      Details
+                      {isBn ? "বিস্তারিত" : "Details"}
                     </button>
                   )}
                 </div>
@@ -309,7 +329,7 @@ export function StorefrontClient({
                 activeProduct.variants.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-xs font-medium text-slate-400">
-                      Select Size / Option:
+                      {isBn ? "সাইজ / অপশন সিলেক্ট করুন:" : "Select Size / Option:"}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {activeProduct.variants.map((v, idx) => {
@@ -351,7 +371,7 @@ export function StorefrontClient({
                   className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold shadow-lg transition ${buttonClass}`}
                 >
                   <MessageCircle className="size-4" />
-                  Buy Now on WhatsApp
+                  {isBn ? "WhatsApp-এ অর্ডার করুন" : "Buy Now on WhatsApp"}
                 </a>
               )}
             </div>

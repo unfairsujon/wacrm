@@ -7,6 +7,7 @@ import { verifyPhoneNumber } from "@/lib/whatsapp/meta-api";
 
 const VALID_CATEGORIES = new Set(["online_business", "services", "product_shop"]);
 const VALID_ACCENTS = new Set(["emerald", "cobalt", "violet", "amber", "rose"]);
+const VALID_LANGUAGES = new Set(["en", "bn"]);
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/;
 
 function normalizeSlug(raw: string): string {
@@ -122,6 +123,10 @@ export async function POST(request: Request) {
       typeof body.accentColor === "string" && VALID_ACCENTS.has(body.accentColor)
         ? body.accentColor
         : "emerald";
+    const language =
+      typeof body.language === "string" && VALID_LANGUAGES.has(body.language)
+        ? body.language
+        : "en";
     const slugSource =
       typeof body.slug === "string" && body.slug.trim()
         ? body.slug
@@ -186,6 +191,7 @@ export async function POST(request: Request) {
         description,
         whatsapp_number: whatsappNumber,
         accent_color: accentColor,
+        language,
         hero_title: heroTitle,
         hero_cta_text: heroCtaText,
         announcement,
@@ -232,6 +238,9 @@ export async function PATCH(request: Request) {
     }
     if (typeof body.accentColor === "string" && VALID_ACCENTS.has(body.accentColor)) {
       updates.accent_color = body.accentColor;
+    }
+    if (typeof body.language === "string" && VALID_LANGUAGES.has(body.language)) {
+      updates.language = body.language;
     }
     if (typeof body.slug === "string" && body.slug.trim()) {
       const slug = normalizeSlug(body.slug);
